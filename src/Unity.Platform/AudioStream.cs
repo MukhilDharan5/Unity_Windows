@@ -13,7 +13,9 @@ public sealed class AudioPackets
     public sealed record Packet(byte[] Bytes, long CapturedAt);
     private readonly Channel<Packet> packets = Channel.CreateBounded<Packet>(new BoundedChannelOptions(Capacity)
     { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true, AllowSynchronousContinuations = false });
-    private byte[] pending = new byte[PacketBytes];
+    private readonly int pcmBytes;
+    private byte[] pending;
+    public AudioPackets(bool mono = false) { pcmBytes = mono ? 320 : PcmBytes; pending = new byte[pcmBytes + 8]; }
     private int filled;
     private ulong sequence;
     private long pendingAt;
@@ -24,11 +26,11 @@ public sealed class AudioPackets
         while (!pcm.IsEmpty)
         {
             if (filled == 0) pendingAt = now;
-            var count = Math.Min(PcmBytes - filled, pcm.Length);
+            var count = Math.Min(pcmBytes - filled, pcm.Length);
             pcm[..count].CopyTo(pending.AsSpan(8 + filled)); filled += count; pcm = pcm[count..];
-            if (filled != PcmBytes) continue;
+            if (filled != pcmBytes) continue;
             BinaryPrimitives.WriteUInt64BigEndian(pending, sequence++);
-            packets.Writer.TryWrite(new(pending, pendingAt)); pending = new byte[PacketBytes]; filled = 0;
+            packets.Writer.TryWrite(new(pending, pendingAt)); pending = new byte[pcmBytes + 8]; filled = 0;
         }
     }
     public bool TryRead(long now, out Packet packet)
@@ -55,15 +57,17 @@ public static class AudioStream
         public WaveFormat WaveFormat { get; } = new(48000, 16, 2);
         public int Read(Span<byte> buffer) { buffer.Clear(); return buffer.Length; }
     }
-    public static async Task RunAsync(Stream stream, Action started, CancellationToken ct)
+    public static Task RunAsync(Stream stream, Action started, CancellationToken ct) => RunFormatAsync(stream, started, ct, false);
+    public static Task RunBluetoothAsync(Stream stream, Action started, CancellationToken ct) => RunFormatAsync(stream, started, ct, true);
+    private static async Task RunFormatAsync(Stream stream, Action started, CancellationToken ct, bool mono)
     {
-        var packets = new AudioPackets();
+        var packets = new AudioPackets(mono);
         using var captureLife = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var capture = Task.Run(() => CaptureAsync(packets, captureLife.Token));
+        var capture = Task.Run(() => CaptureAsync(packets, captureLife.Token, mono));
         try { await SendAsync(stream, packets, started, captureLife.Token).ConfigureAwait(false); }
         finally { captureLife.Cancel(); await capture.ConfigureAwait(false); }
     }
-    private static async Task CaptureAsync(AudioPackets packets, CancellationToken ct)
+    private static async Task CaptureAsync(AudioPackets packets, CancellationToken ct, bool mono)
     {
         try
         {
@@ -72,11 +76,11 @@ public static class AudioStream
             {
                 using var endpoint = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
                 await using var capture = new WasapiRecorderBuilder().WithDevice(endpoint).WithLoopbackCapture()
-                    .WithFormat(new WaveFormat(48000, 16, 2)).WithBufferLength(20).WithMmcssThreadPriority().Build();
+                    .WithFormat(new WaveFormat(mono ? 16000 : 48000, 16, mono ? 1 : 2)).WithBufferLength(20).WithMmcssThreadPriority().Build();
                 await using var keepAlive = new WasapiPlayerBuilder().WithDevice(endpoint).WithLatency(20).WithMmcssThreadPriority().Build();
                 var format = capture.WaveFormat;
-                Wire.Require(format.SampleRate == 48000 && format.Channels == 2 && format.BitsPerSample == 16 && format.Encoding == WaveFormatEncoding.Pcm,
-                    "Windows output cannot supply 48 kHz stereo PCM");
+                Wire.Require(format.SampleRate == (mono ? 16000 : 48000) && format.Channels == (mono ? 1 : 2) && format.BitsPerSample == 16 && format.Encoding == WaveFormatEncoding.Pcm,
+                    "Windows output cannot supply the requested PCM format");
                 bool reset = true;
                 var stopped = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
                 capture.DataAvailable += (bytes, flags, _, _) =>

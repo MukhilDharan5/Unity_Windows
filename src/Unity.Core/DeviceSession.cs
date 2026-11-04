@@ -85,6 +85,7 @@ public sealed class DeviceSession : IDisposable
         try
         {
             await SendAsync(Wire.Object(("type", "capabilities"), ("capabilities", host.DesktopCapabilities(DeviceId))));
+            if (Allows("connectivity")) await SendEventAsync("connectivity", host.NetworkInfo());
             host.NotifyChanged();
             while (!Token.IsCancellationRequested)
             {
@@ -124,7 +125,7 @@ public sealed class DeviceSession : IDisposable
     private void DispatchRequest(JsonObject message)
     {
         var id = message.Str("id"); var feature = message.Str("feature");
-        Wire.Require(Wire.IsHex(id, 32) && feature is "lock" or "screen" or "desktop_media" or "sound", "Invalid desktop request");
+        Wire.Require(Wire.IsHex(id, 32) && feature is "lock" or "screen" or "desktop_media" or "sound" or "audio" or "scrcpy", "Invalid desktop request");
         Wire.Text(message.ToJsonString(), Wire.MaxText);
         var fingerprint = message.ToJsonString();
         if (requests.TryGetValue(id, out var previous))

@@ -36,14 +36,14 @@ public static class NativeDesktop
         }
         throw new IOException("Desktop image exceeds screen protocol limit");
     }
-    public static void InputEvent(JsonObject data)
+    public static void InputEvent(JsonObject data, DisplayTarget? display = null)
     {
         var kind = data.Str("kind");
         if (kind is "pointer" or "motion" or "tap")
         {
             var x = data["x"]!.GetValue<double>(); var y = data["y"]!.GetValue<double>();
             Wire.Require(double.IsFinite(x) && double.IsFinite(y) && x is >= 0 and <= 1 && y is >= 0 and <= 1, "Invalid coordinates");
-            SetCursorPos((int)(x * (GetSystemMetrics(0) - 1)), (int)(y * (GetSystemMetrics(1) - 1)));
+            SetCursorPos((display?.X ?? 0) + (int)(x * ((display?.Width ?? GetSystemMetrics(0)) - 1)), (display?.Y ?? 0) + (int)(y * ((display?.Height ?? GetSystemMetrics(1)) - 1)));
             if (kind == "motion") return;
             if (kind == "tap") { Send(new() { Value = new() { Mouse = new() { Flags = 2 } } }, new() { Value = new() { Mouse = new() { Flags = 4 } } }); return; }
             var button = data.Str("button", "left"); Wire.Require(button is "left" or "right" or "middle", "Invalid pointer button");

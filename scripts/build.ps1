@@ -19,6 +19,7 @@ try {
     & dotnet build Unity.slnx -c $Configuration --no-restore -m:1 --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     if ($Publish) {
+        & (Join-Path $PSScriptRoot 'setup-scrcpy.ps1') -Offline:$Offline
         $publishArgs = @('publish', 'src/Unity.Windows/Unity.Windows.csproj', '-c', $Configuration, '--no-restore', '-m:1', '-o', 'dist/Unity', '--nologo')
         if ($SelfContained) {
             $publishArgs = $publishArgs | Where-Object { $_ -ne '--no-restore' }
@@ -27,9 +28,17 @@ try {
         }
         & dotnet @publishArgs
         if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
+        $bridgeArgs = @('publish', 'src/Unity.Bridge/Unity.Bridge.csproj', '-c', $Configuration, '-m:1', '-o', 'dist/Unity', '--nologo')
+        if ($SelfContained) { $bridgeArgs += @('--self-contained', 'true') }
+        if ($Offline) { $bridgeArgs += @('--source', (Join-Path $env:USERPROFILE '.nuget/packages'), '-p:NuGetAudit=false') }
+        & dotnet @bridgeArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Bridge publish failed' }
+        New-Item -ItemType Directory -Force -Path dist/Unity/scrcpy | Out-Null
+        Get-ChildItem -LiteralPath .tools/scrcpy/scrcpy-win64-v5.0.1 -File | Where-Object { $_.Name -eq 'scrcpy.exe' -or $_.Extension -eq '.dll' -or $_.Name -in @('scrcpy-server','LICENSE') } | Copy-Item -Destination dist/Unity/scrcpy -Force
         if (-not (Test-Path -LiteralPath dist/Unity/Unity.pri)) { throw 'Published WinUI resource index is missing' }
         Copy-Item -LiteralPath README.md -Destination dist/Unity/README.md -Force
-        Copy-Item -LiteralPath ../LICENSE -Destination dist/Unity/LICENSE -Force
+        Copy-Item -LiteralPath scripts/register-firefox.ps1 -Destination dist/Unity/register-firefox.ps1 -Force
+        Copy-Item -LiteralPath LICENSE -Destination dist/Unity/LICENSE -Force
         Write-Host "Launch $(Join-Path $projectRoot 'dist/Unity/Unity.exe')"
     }
 }

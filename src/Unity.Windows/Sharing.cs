@@ -47,7 +47,7 @@ public sealed partial class MainWindow
     private void BuildPhotos()
     {
         PageHeading("Photos", "Small previews load first. Download an original when you need it.");
-        var refresh = Ui.Button("Refresh photos", () => _ = RunAsync(LoadPhotosAsync)); featureButtons.Add((refresh, "photos")); page.Children.Add(refresh);
+        var refresh = Ui.Button("Refresh photos and videos", () => _ = RunAsync(LoadPhotosAsync)); featureButtons.Add((refresh, "photos")); page.Children.Add(refresh);
         livePanel = Ui.Stack(14); page.Children.Add(livePanel);
         Ui.Empty(livePanel, "\uEB9F", "Your gallery is waiting", "Connect your phone and allow photo sharing, then refresh.");
         if (Can("photos")) _ = RunAsync(LoadPhotosAsync);
@@ -68,6 +68,7 @@ public sealed partial class MainWindow
             var image = new Image { Height = 154, Width = 204, Stretch = Stretch.UniformToFill, Source = null };
             var thumbnailFrame = Ui.MediaFrame(image); thumbnailFrame.Height = 154; body.Children.Add(thumbnailFrame);
             var name = Ui.Text(item.Str("name"), 13, true); name.MaxLines = 2; body.Children.Add(name); body.Children.Add(Ui.Text(FormatSize(item.Num("size")), 12, dim: true));
+            if (item.Str("mime").StartsWith("video/", StringComparison.Ordinal) || item.Str("kind") == "video") body.Children.Add(Ui.Text("Video · " + FormatTime(item.Num("duration")), 12, dim: true));
             body.Children.Add(ActionButton("Download original", "photos", "get", () => Wire.Object(("id", id))));
             gallery.Items.Add(Ui.Card(body, 12));
             if (result.Bool("preview_supported"))

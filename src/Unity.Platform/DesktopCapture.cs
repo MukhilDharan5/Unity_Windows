@@ -50,7 +50,7 @@ public sealed class DesktopCapture : IDisposable
         }
         finally { foreach (var pointer in new[] { projected, dxgi, context, native }) if (pointer != 0) Marshal.Release(pointer); }
     }
-    private static GraphicsCaptureItem PrimaryDisplay()
+    private static GraphicsCaptureItem Display(nint monitor)
     {
         const string name = "Windows.Graphics.Capture.GraphicsCaptureItem";
         nint text = 0, factory = 0, capture = 0;
@@ -63,20 +63,20 @@ public sealed class DesktopCapture : IDisposable
             try
             {
                 var iid = new Guid("79c3f95b-31f7-4ec2-a464-632ef5d30760");
-                interop.CreateForMonitor(MonitorFromPoint(default, 1), in iid, out capture);
+                interop.CreateForMonitor(monitor == 0 ? MonitorFromPoint(default, 1) : monitor, in iid, out capture);
                 return MarshalInterface<GraphicsCaptureItem>.FromAbi(capture);
             }
             finally { Marshal.ReleaseComObject(interop); }
         }
         finally { if (capture != 0) Marshal.Release(capture); if (factory != 0) Marshal.Release(factory); if (text != 0) WindowsDeleteString(text); }
     }
-    public DesktopCapture()
+    public DesktopCapture(nint monitor = 0)
     {
         Wire.Require(GraphicsCaptureSession.IsSupported(), "Windows Graphics Capture is unavailable on this computer");
         device = CreateDevice();
         try
         {
-            item = PrimaryDisplay(); size = item.Size;
+            item = Display(monitor); size = item.Size;
             pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
             session = pool.CreateCaptureSession(item);
             pool.FrameArrived += FrameArrived;

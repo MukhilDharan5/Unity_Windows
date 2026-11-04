@@ -15,7 +15,7 @@ public sealed record DeviceView(string Id, string Name, string[] Links, JsonArra
 
 public sealed class UnityHost : IAsyncDisposable
 {
-    public static readonly HashSet<string> PhoneFeatures = ["battery", "network", "notifications", "notification_actions", "sms", "call_notifications", "call_control", "clipboard", "files", "photos", "urls", "browsing", "media", "sound", "ringer", "find", "remote_input", "lock", "hotspot", "samsung_routines", "phone_connectivity", "audio", "screen"];
+    public static readonly HashSet<string> PhoneFeatures = ["battery", "network", "notifications", "notification_actions", "sms", "call_notifications", "call_control", "clipboard", "files", "photos", "urls", "browsing", "media", "sound", "ringer", "find", "remote_input", "lock", "hotspot", "samsung_routines", "phone_connectivity", "audio", "screen", "scrcpy", "unlock"];
     private readonly CancellationTokenSource life = new();
     private readonly ConcurrentDictionary<string, DeviceSession> sessions = [];
     private readonly ConcurrentDictionary<string, JsonObject> states = [];
@@ -44,7 +44,7 @@ public sealed class UnityHost : IAsyncDisposable
     public UnityHost(IdentityStore store) { Store = store; }
     public static string[] LocalAddresses() => NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up)
         .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(a => a.Address)
-        .Where(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a) && IsLocal(a)).Select(a => a.ToString()).Distinct().ToArray();
+        .Where(a => a.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6 && !IPAddress.IsLoopback(a) && !a.IsIPv6LinkLocal && !a.IsIPv6Multicast && !a.Equals(IPAddress.Any) && !a.Equals(IPAddress.IPv6Any)).Select(a => a.ToString()).Distinct().Take(16).ToArray();
     public static bool IsLocal(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
@@ -52,11 +52,11 @@ public sealed class UnityHost : IAsyncDisposable
         var b = address.GetAddressBytes();
         return address.AddressFamily == AddressFamily.InterNetwork ? b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254) : address.IsIPv6LinkLocal || (b[0] & 0xFE) == 0xFC;
     }
-    public void Start(int port = Wire.Port, bool enableDiscovery = true)
+    public void Start(int port = Wire.Port, bool enableDiscovery = false)
     {
         try
         {
-            listener = new TcpListener(IPAddress.Any, port); listener.Start(32); Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener = new TcpListener(IPAddress.IPv6Any, port); listener.Server.DualMode = true; listener.Start(32); Port = ((IPEndPoint)listener.LocalEndpoint).Port;
             acceptTask = AcceptAsync();
             if (enableDiscovery) { discovery = new UdpClient(Wire.DiscoveryPort); discoveryTask = DiscoverAsync(); }
             Status = $"Listening on port {Port}"; NotifyChanged();
@@ -64,6 +64,8 @@ public sealed class UnityHost : IAsyncDisposable
         catch { listener?.Stop(); discovery?.Dispose(); throw; }
     }
     public void OpenPairing() { pairingUntil = DateTimeOffset.UtcNow.AddSeconds(90); NotifyChanged(); _ = ClosePairingLaterAsync(pairingUntil); }
+    public JsonObject NetworkInfo() => Wire.Object(("version", 1), ("origin", "desktop"), ("encrypted", true), ("tls", "TLSv1.3"),
+        ("lan_endpoints", new JsonArray(LocalAddresses().Select(address => (JsonNode)Wire.Object(("host", address), ("port", Port))).ToArray())));
     private async Task ClosePairingLaterAsync(DateTimeOffset until) { try { await Task.Delay(TimeSpan.FromSeconds(90), life.Token); if (pairingUntil == until) NotifyChanged(); } catch (OperationCanceledException) { } }
     public void Approve(string id, bool approved) { if (pairing.TryGetValue(id, out var p)) p.Approval.TrySetResult(approved); }
     public void Unpair(string id)
@@ -81,10 +83,11 @@ public sealed class UnityHost : IAsyncDisposable
             await session.SendAsync(Wire.Object(("type", "capabilities"), ("capabilities", DesktopCapabilities(id))));
         NotifyChanged();
     }
-    public DeviceSession Select(string id, string feature)
+    public DeviceSession Select(string id, string feature, string transport = "auto")
     {
-        var bulk = feature is "files" or "photos" or "browsing" or "audio" or "screen";
-        var live = sessions.Values.Where(s => s.DeviceId == id && s.Connected && s.Allows(feature, true)).ToArray();
+        Wire.Require(transport is "auto" or "lan" or "bluetooth", "Choose automatic, LAN or Bluetooth");
+        var bulk = feature is "files" or "photos" or "browsing" or "audio" or "screen" or "scrcpy";
+        var live = sessions.Values.Where(s => s.DeviceId == id && s.Connected && s.Allows(feature, true) && (transport == "auto" || s.Kind == transport)).ToArray();
         return live.FirstOrDefault(s => s.Kind == (bulk ? "lan" : "bluetooth")) ?? live.FirstOrDefault() ?? throw new IOException("Connect your phone and enable this feature first");
     }
     public DeviceSession[] Sessions => sessions.Values.Where(s => s.Connected).ToArray();
@@ -97,14 +100,17 @@ public sealed class UnityHost : IAsyncDisposable
                 states.TryGetValue(p.Id, out var state) ? (JsonObject)state.DeepClone() : new());
         }).ToArray();
     }
-    public string ReserveStream(DeviceSession parent, string type, Func<Stream, CancellationToken, Task> use)
+    public string ReserveStream(DeviceSession parent, string type, Func<Stream, CancellationToken, Task> use, string? sharedToken = null, int channel = -1)
     {
-        Wire.Require(parent.Connected && type is "audio_hello" or "screen_hello", "Invalid side stream");
+        Wire.Require(parent.Connected && type is "audio_hello" or "screen_hello" or "scrcpy_hello", "Invalid side stream");
+        Wire.Require(type != "scrcpy_hello" || channel is 0 or 1, "Invalid scrcpy channel");
         foreach (var old in sideStreams.Where(x => x.Value.Expires < DateTimeOffset.UtcNow || !x.Value.Parent.Connected)) sideStreams.TryRemove(old.Key, out _);
-        Wire.Require(sideStreams.Count < 16, "Too many side streams"); var token = Wire.Secret();
-        sideStreams[token] = (parent, type, DateTimeOffset.UtcNow.AddSeconds(120), use); return token;
+        Wire.Require(sideStreams.Count < 16, "Too many side streams"); var token = sharedToken ?? Wire.Secret();
+        Wire.Require(Wire.IsHex(token, 64), "Invalid stream token");
+        var key = type == "scrcpy_hello" ? token + ":" + channel : token;
+        Wire.Require(sideStreams.TryAdd(key, (parent, type, DateTimeOffset.UtcNow.AddSeconds(120), use)), "Stream already reserved"); return token;
     }
-    public void RemoveStream(string token) => sideStreams.TryRemove(token, out _);
+    public void RemoveStream(string token) { sideStreams.TryRemove(token, out _); sideStreams.TryRemove(token + ":0", out _); sideStreams.TryRemove(token + ":1", out _); }
     private void CancelSideStreams(string id) { foreach (var s in sideStreams.Where(s => s.Value.Parent.DeviceId == id)) sideStreams.TryRemove(s.Key, out _); }
     internal void NotifyChanged() => Changed?.Invoke();
     internal void OnOperationResult(DeviceSession session, string id, bool ok, string error) => OperationResult?.Invoke(session, id, ok, error);
@@ -144,7 +150,9 @@ public sealed class UnityHost : IAsyncDisposable
             while (!life.IsCancellationRequested)
             {
                 var client = await listener!.AcceptTcpClientAsync(life.Token);
-                if (!IsLocal(((IPEndPoint)client.Client.RemoteEndPoint!).Address) || !handshakeSlots.Wait(0)) { client.Dispose(); continue; }
+                // Campus and shared LANs may use globally routable addresses. TLS,
+                // verified pairing and device proof establish trust, not RFC1918 ranges.
+                if (!handshakeSlots.Wait(0)) { client.Dispose(); continue; }
                 client.NoDelay = true;
                 TrackConnection(async () =>
                 {
@@ -181,13 +189,15 @@ public sealed class UnityHost : IAsyncDisposable
                 AllowTlsResume = false
             }, handshake.Token);
             var hello = await Wire.ReadAsync(tls, handshake.Token);
-            if (expectedType != null) Wire.Require(hello.Str("type") == expectedType, "Wrong Bluetooth stream service");
-            if (hello.Str("type") is "audio_hello" or "screen_hello")
+            if (expectedType != null) Wire.Require(hello.Str("type") == expectedType || expectedType == "screen_hello" && hello.Str("type") == "scrcpy_hello", "Wrong Bluetooth stream service");
+            if (hello.Str("type") is "audio_hello" or "screen_hello" or "scrcpy_hello")
             {
                 Wire.Require(hello.Num("version") == 1 && Wire.IsHex(hello.Str("device_id"), 32) && Wire.IsHex(hello.Str("token"), 64), "Invalid side-stream hello");
-                Wire.Require(sideStreams.TryGetValue(hello.Str("token"), out var side) && side.Parent.DeviceId == hello.Str("device_id") &&
+                var streamKey = hello.Str("token");
+                if (hello.Str("type") == "scrcpy_hello") { Wire.Require(hello.Num("channel", -1) is 0 or 1, "Invalid scrcpy channel"); streamKey += ":" + hello.Num("channel"); }
+                Wire.Require(sideStreams.TryGetValue(streamKey, out var side) && side.Parent.DeviceId == hello.Str("device_id") &&
                     side.Type == hello.Str("type") && side.Parent.Kind == kind && side.Expires > DateTimeOffset.UtcNow && side.Parent.Connected, "Unrequested or stale side stream");
-                Wire.Require(sideStreams.TryRemove(hello.Str("token"), out _), "Stream token already used");
+                Wire.Require(sideStreams.TryRemove(streamKey, out _), "Stream token already used");
                 // Bound only audio's TCP backlog; transfers retain their normal
                 // throughput. Capture drops old PCM while this buffer drains.
                 configureStream?.Invoke(side.Type);

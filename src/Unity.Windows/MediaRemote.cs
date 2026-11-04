@@ -19,14 +19,19 @@ public sealed partial class MainWindow
     private JsonObject desktopPlayers = new();
     private bool blankLaptopDisplay;
     private Button? displayToggle;
+    private string audioTransport = "auto";
     private void BuildMedia()
     {
         PageHeading("Media", "Listen, watch, and control playback on either device.");
         var audio = Ui.Group(page, "Audio routing");
+        var transport = new ComboBox { ItemsSource = new[] { "Automatic", "Wi-Fi stereo", "Bluetooth mono" }, SelectedIndex = audioTransport == "lan" ? 1 : audioTransport == "bluetooth" ? 2 : 0 };
+        transport.SelectionChanged += (_, _) => audioTransport = transport.SelectedIndex == 1 ? "lan" : transport.SelectedIndex == 2 ? "bluetooth" : "auto";
+        Ui.AddRow(audio, Ui.Row("Connection", "Applies when starting the next stream.", transport));
         var controls = Ui.Stack(8, true);
-        var start = Ui.Button("Play on phone", () => _ = RunAsync(async () => { await services.StartAsync(host.Select(selectedId ?? "", "audio"), "audio"); })); featureButtons.Add((start, "audio")); controls.Children.Add(start);
+        var start = Ui.Button("Play on phone", () => _ = RunAsync(async () => { await services.StartAsync(host.Select(selectedId ?? "", "audio", audioTransport), "audio"); })); featureButtons.Add((start, "audio")); controls.Children.Add(start);
+        var receive = Ui.Button("Play phone on Windows", () => _ = RunAsync(async () => await services.StartAsync(host.Select(selectedId ?? "", "audio", audioTransport), "audio", "phone"))); featureButtons.Add((receive, "audio")); controls.Children.Add(receive);
         controls.Children.Add(Ui.Button("Stop", () => _ = RunAsync(async () => { await services.StopAsync(selectedId ?? "", "audio"); })));
-        Ui.AddRow(audio, Ui.Row("Play Windows audio on this phone", "Streams the Windows output over Wi-Fi / LAN when available. Set Phone media volume below; Windows speakers keep playing.", controls));
+        Ui.AddRow(audio, Ui.Row("Audio in either direction", "Wi-Fi carries stereo; Bluetooth uses 16 kHz mono. Phone audio asks for Android capture approval. Some phone apps prevent capture.", controls));
         labels["audioState"] = Ui.Text("No audio stream", 12, dim: true); labels["audioState"].Margin = new(16, 0, 16, 14); audio.Children.Add(labels["audioState"]);
         var volume = Ui.Group(page, "Device volume"); volumes.Clear();
         foreach (var source in new[] { "desktop", "phone" })
@@ -152,7 +157,29 @@ public sealed partial class MainWindow
     private void BuildRemote()
     {
         PageHeading("Remote Control", "Share a screen, type on your phone, or lock either device.");
-        var screen = Ui.Group(page, "Screen sharing", "Each device approves its own screen capture. Windows shares the primary display.");
+        var mirror = Ui.Group(page, "Phone screen and control (scrcpy)", "Enable scrcpy and allow Unity in Shizuku on Android. The viewer supports keyboard, mouse and touchpad input.");
+        var mirrorControls = Ui.Stack(8, true);
+        foreach (var (title, control) in new[] { ("Open scrcpy", true), ("View only", false) })
+        {
+            var open = Ui.Button(title, () => _ = RunAsync(async () =>
+            {
+                if (Can("unlock")) await UnlockPhoneAsync();
+                await services.StartScrcpyAsync(host.Select(selectedId ?? "", "scrcpy"), control);
+            })); featureButtons.Add((open, "scrcpy")); mirrorControls.Children.Add(open);
+        }
+        mirrorControls.Children.Add(Ui.Button("Stop", () => services.StopScrcpy(selectedId ?? "")));
+        Ui.AddRow(mirror, Ui.Row("View and control phone", "Uses the existing encrypted connection; no ADB pairing is required.", mirrorControls));
+        var unlocking = Ui.Group(page, "Wake and unlock phone", "Your existing PIN or password is encrypted for your Windows account and this paired phone. Android attempts it once, only while locked.");
+        var unlockControls = Ui.Stack(8, true);
+        var unlock = Ui.Button("Unlock", () => _ = RunAsync(UnlockPhoneAsync)); featureButtons.Add((unlock, "unlock")); unlockControls.Children.Add(unlock);
+        unlockControls.Children.Add(Ui.Button("Set up", () => _ = RunAsync(ConfigureUnlockAsync)));
+        unlockControls.Children.Add(Ui.Button("Forget credential", () => { if (selectedId != null) host.Store.ForgetUnlock(selectedId); }));
+        Ui.AddRow(unlocking, Ui.Row("Automatic phone unlock", "Enable Wake and unlock phone on Android. Patterns require manual entry.", unlockControls));
+        var screen = Ui.Group(page, "Screen sharing", "Choose a connected display. Windows asks for approval unless you enable phone-initiated access in Settings.");
+        var monitors = Unity.Platform.DisplayTargets.All();
+        var monitorPicker = new ComboBox { ItemsSource = monitors.Select(m => m.Name + (m.Primary ? " · Primary" : "") + $" · {m.Width}×{m.Height}").ToArray(), SelectedIndex = Math.Max(0, Array.FindIndex(monitors, m => m.Name == services.SharedDisplayName)) };
+        monitorPicker.SelectionChanged += (_, _) => { if (monitorPicker.SelectedIndex >= 0 && monitorPicker.SelectedIndex < monitors.Length) services.SharedDisplayName = monitors[monitorPicker.SelectedIndex].Name; };
+        Ui.AddRow(screen, Ui.Row("Windows display", "An active virtual monitor supplied by an installed display driver can also be selected.", monitorPicker));
         var controls = Ui.Stack(8, true);
         var phone = Ui.Button("View phone", () => _ = RunAsync(async () => { OpenScreenViewer(); await services.StartAsync(host.Select(selectedId ?? "", "screen"), "screen", "phone"); })); featureButtons.Add((phone, "screen")); controls.Children.Add(phone);
         var desktop = Ui.Button("Share Windows", () => _ = RunAsync(async () => await services.StartAsync(host.Select(selectedId ?? "", "screen"), "screen", "desktop", true, blankDisplay: blankLaptopDisplay))); featureButtons.Add((desktop, "screen")); controls.Children.Add(desktop);
@@ -182,6 +209,23 @@ public sealed partial class MainWindow
         var phoneSettings = Ui.Group(page, "Phone sound and internet sharing");
         foreach (var (title, mode) in new[] { ("Normal", "normal"), ("Vibrate", "vibrate"), ("Silent", "silent"), ("Do not disturb", "dnd"), ("DND off", "off") })
             Ui.AddRow(phoneSettings, Ui.Row(title, "", ActionButton("Set", "ringer", "set", () => Wire.Object(("mode", mode)))));
+    }
+    private async Task UnlockPhoneAsync()
+    {
+        var device = selectedId ?? throw new IOException("Select a paired phone");
+        var data = new JsonObject(); var credential = host.Store.ReadUnlock(device); if (credential != null) data["credential"] = credential;
+        JsonObject result;
+        try { result = await host.Select(device, "unlock").CommandAsync("unlock", "unlock", data, timeout: TimeSpan.FromSeconds(30)); }
+        finally { data.Remove("credential"); }
+        if (result.Str("state") != "unlocked") throw new IOException(result.Str("reason", "Unlock this phone manually"));
+    }
+    private async Task ConfigureUnlockAsync()
+    {
+        var id = selectedId ?? throw new IOException("Select a paired phone");
+        var password = new PasswordBox { Header = "Existing phone PIN or password", MaxLength = 128 };
+        var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Save phone unlock credential", Content = password, PrimaryButtonText = "Save", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+        try { if (await dialog.ShowAsync() == ContentDialogResult.Primary) host.Store.SaveUnlock(id, password.Password); }
+        finally { password.Password = ""; }
     }
     private void RefreshScreenStatus()
     {

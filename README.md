@@ -1,5 +1,32 @@
 # Unity for Windows
 
+Part of [Unity](https://github.com/MukhilDharan5/Unity). This is an independent repository. See [repository scope and dependencies](docs/repository.md) and the [Core / Basic / Advanced definitions](https://github.com/MukhilDharan5/Unity/blob/main/README.md#unity-core-basic-and-advanced). The current sources are combined builds; separate tier builds are not implemented.
+
+
+Version **1.1.0** adds upstream scrcpy 5.0.1 phone control over Unity TLS, saved
+phone unlock protected by DPAPI, phone audio on Windows, stereo/mono transport
+selection, Firefox Session Continuity, connected-display selection, and a
+per-phone unattended screen-sharing permission. Windows accepts IPv6 and campus
+LAN addresses, sends encrypted address updates, and recovers its Bluetooth
+services after radio changes. See [parity and remaining limits](docs/parity.md).
+
+Android **0.1.40** remembers Linux and Windows separately and reconnects to both.
+The original signing key is unavailable on this machine, so the signed APK is
+**Unity Preview Next**, package `org.unityconnect.companion.preview.next`. It
+installs alongside the existing app. Pair both computers once in Next and
+disconnect the old Android app to avoid duplicate sessions. Future Next updates
+retain the new persistent signing key.
+
+**Connectivity → Windows Bluetooth phone connection → Connect phone audio**
+opens Windows' native Bluetooth audio receiver independently of the Android
+companion. The Samsung M35 on this laptop passed authenticated RFCOMM and native
+Bluetooth audio connection checks. See [Bluetooth diagnosis](docs/bluetooth.md).
+
+Register Firefox with `./scripts/register-firefox.ps1` after publishing. Enable
+both integration switches, then use the new **Firefox** page. The receiver uses
+a same-user named pipe and keeps summaries only in memory. The extension's
+current “Connect to Unity Linux” setting also enables this compatible Windows host.
+
 A native **WinUI 3** port of Unity Linux, using the existing **Unity protocol v1** and the unmodified Unity Android companion. Everything specific to Windows lives in this directory. Linux and Android sources remain independent.
 
 The interface uses fully opaque surfaces with rounded rectangular buttons, fields and navigation items, plus rounded cards, dialogs and media frames. A slightly lighter navigation pane and darker content pane run from top to bottom through the integrated title bar, with no title-bar band or divider. Each pane's title is centered within that pane. System/light/dark appearances, native file pickers, keyboard navigation and a notification-area icon are included. See [Windows appearance](docs/ui.md).
@@ -32,7 +59,7 @@ Open `Unity.slnx` in a current Visual Studio with .NET desktop/WinUI tooling, or
 
 If Windows Firewall asks, allow Unity on your **private** network. Unity does not alter firewall rules, adapter power, OS Bluetooth trust, Android permissions, or Wi-Fi settings. If a managed firewall blocks the connection, allow inbound TCP 17161 on the private network; UDP 17162 is optional discovery. The Android companion currently uses manual address entry.
 
-Windows has its own certificate and pairing store; verify its fingerprint and pair with it independently of an existing Linux installation. No Android protocol or APK update is required by this port.
+Windows has its own certificate and pairing store; verify its fingerprint and pair with it independently of an existing Linux installation. Existing companions retain the core features; companion 0.1.40 adds the multi-computer coordinator.
 
 ## Features
 
@@ -48,18 +75,18 @@ Windows has its own certificate and pairing store; verify its fingerprint and pa
 | Folder browsing and photos | Android-granted folder tokens, download originals, validated small JPEG photo previews |
 | Media | Android MediaSessions plus Windows GSMTC players, exact-session controls, track-bound seeking; native origins stay separate |
 | Device volume | Windows Core Audio output and Android media volume/mute, current-output tokens, quiet received snapshots |
-| Connectivity | Phone Mobile Hotspot switch, phone-reported connected Bluetooth devices and address-scoped disconnect switches through Samsung Routines; opt-in companion 0.1.35 reporting and Nearby devices permission. See [setup](../Unity_Linux/docs/connectivity.md). |
-| Windows audio on phone | Native WASAPI loopback → bounded 10 ms PCM packets; silent startup, default-output tracking and capture-error cleanup; separate authenticated TLS stream |
-| Screen sharing | Windows Graphics Capture and bounded JPEG streams in both directions; local Windows approval and Android consent; optional local black-screen mode |
+| Connectivity | Phone Mobile Hotspot switch, phone-reported connected Bluetooth devices and address-scoped disconnect switches through Samsung Routines; opt-in companion 0.1.35 reporting and Nearby devices permission. See [setup](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/connectivity.md). |
+| Windows audio on phone | WASAPI output and phone capture in either direction; automatic/Wi-Fi stereo/Bluetooth mono, bounded PCM and separate authenticated TLS streams |
+| Screen sharing | Windows Graphics Capture with connected-display selection and bounded JPEG streams in both directions; local approval or explicit per-phone unattended permission; optional black-screen mode |
 | Phone control of Windows | Mouse, scroll, Unicode text, allowlisted keys/modifiers, sequence and session checks, only during an approved Windows screen share |
 | Phone remote input | Android Unity IME text and accessibility tap/swipe with normalized coordinates |
-| Locking, ringer, hotspot | Native Windows lock, Android device-admin lock, ringer/DND, phone-reviewed tethering-settings request; optional [Samsung Routines triggers](../Unity_Linux/docs/samsung-routines.md) for hotspot on/off and a phone-configured Bluetooth disconnect with companion 0.1.34 |
+| Locking, ringer, hotspot | Native Windows lock, Android device-admin lock, ringer/DND, phone-reviewed tethering-settings request; optional [Samsung Routines triggers](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/samsung-routines.md) for hotspot on/off and a phone-configured Bluetooth disconnect with companion 0.1.34 |
 | Background operation | Close to notification area; incoming data and connections continue. Right-click → Quit or Settings → Quit stops Unity |
 
 ### Platform limits
 
 - **Windows Bluetooth HFP cellular-call audio/control is not implemented.** Linux oFono/WirePlumber code cannot run on Windows. Live call controls require the optional Unity Phone app role on Android; ordinary dialing, contacts and history keep their own Android permissions. The app explains and disables unavailable HFP controls. Cellular audio stays on the phone or its OS-managed headset.
-- Windows screen capture shares the **primary display** using Windows Graphics Capture after local confirmation. **Blank laptop display while sharing** covers local displays in black and keeps the phone view live. Ctrl+Alt+Shift+U, stop, disconnect, policy disable, unpair and exit restore them. This keeps the panel powered; physical panel power-off freezes capture or wakes the panel on this laptop. Unattended startup, multi-monitor selection and elevated-window input remain unavailable. See [screen sharing and audio](docs/screen-audio.md).
+- Windows screen capture shares the **locally selected connected display** using Windows Graphics Capture after local confirmation. **Blank laptop display while sharing** covers local displays in black and keeps the phone view live. Ctrl+Alt+Shift+U, stop, disconnect, policy disable, unpair and exit restore them. This keeps the panel powered; physical panel power-off freezes capture or wakes the panel on this laptop. Phone-initiated startup requires the separate opt-in in Settings. Elevated-window input remains unavailable. See [screen sharing and audio](docs/screen-audio.md).
 - WASAPI **mirrors** the current Windows output; it does not create a virtual audio device or silence the computer. Phone playback and physical Bluetooth throughput/latency still need device testing.
 - Native Windows media discovery currently sends bounded text and playback metadata without Windows album artwork. Phone artwork is supported and validated.
 - Alerts use the native notification-area balloon API, not persistent Action Center notifications. Clicking an alert opens Unity; the matching item remains available in its page. There is no separate Windows service, public IPC API, or auto-start installer; keep the tray process running.
@@ -70,7 +97,7 @@ Windows has its own certificate and pairing store; verify its fingerprint and pa
 
 Runtime data is per Windows user, at `%LOCALAPPDATA%/UnityWindows`. `identity.dat` encrypts the certificate private key and phone credentials together using **DPAPI CurrentUser**. An unreadable store fails rather than silently generating a new identity. An imported private-key handle uses the Windows user key provider needed by Schannel; the persisted application identity remains DPAPI protected.
 
-Received files go to `Received` inside that directory. Pending `.part` files are never offered as completed files. Windows reserved names, path separators, alternate data streams, trailing dots/spaces, invalid lengths and digest mismatches are rejected. Incoming links and files never open automatically. Clipboard text is applied automatically while enabled; see [clipboard setup and Android background limits](../Unity_Linux/docs/clipboard-sync.md). Live phone state and previews clear after the final link disconnects. Operations and stream tokens remain bound to their original connection and transport; interrupted work is never replayed on a replacement link.
+Received files go to `Received` inside that directory. Pending `.part` files are never offered as completed files. Windows reserved names, path separators, alternate data streams, trailing dots/spaces, invalid lengths and digest mismatches are rejected. Incoming links and files never open automatically. Clipboard text is applied automatically while enabled; see [clipboard setup and Android background limits](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/clipboard-sync.md). Live phone state and previews clear after the final link disconnects. Operations and stream tokens remain bound to their original connection and transport; interrupted work is never replayed on a replacement link.
 
 `unity.log` records bounded connection/operation diagnostics, not message bodies, file contents, secrets or screen/audio data. Keep `identity.dat` private; do not copy it to another Windows account. Unpairing revokes the credential and closes both links.
 
@@ -84,7 +111,7 @@ Received files go to `Received` inside that directory. Pending `.part` files are
 
 The dependency-free test runner uses actual loopback TLS 1.3 sockets, independent framed peers, DPAPI, transfer verification, dual-link routing, replay checks and session-bound screen side streams. `-AndroidInterop` compiles **the actual, unmodified Android `Protocol.kt` and `PinnedTls.kt`** with `tests/AndroidPeer.kt`, using Android Studio's bundled JDK and Kotlin compiler plus the pinned org.json test jar. It verifies pairing, HMAC, pinning, Unicode command/result frames and file bytes in both directions. Android Studio is optional for ordinary builds and tests.
 
-The standard suite passes **197 checks**, including **69 local-collection checks** using fixture data, plus feature event/permission lifecycles, audio queue/capture-failure handling and display-restoration scenarios. Android interoperability and native audio/display probes are separate options. Earlier native probes verified WASAPI PCM framing during silence and changing captured content behind the local black cover. See [validation and physical-device checklist](docs/testing.md) for the boundary between automated checks and phone/radio validation.
+The standard suite passes **225 checks**, including **69 local-collection checks** using fixture data, plus feature event/permission lifecycles, audio queue/capture-failure handling and display-restoration scenarios. Android interoperability and native audio/display probes are separate options. Earlier native probes verified WASAPI PCM framing during silence and changing captured content behind the local black cover. See [validation and physical-device checklist](docs/testing.md) for the boundary between automated checks and phone/radio validation.
 
 Use `./scripts/run.ps1 -Demo` for an explicitly labeled, disconnected UI preview. It uses separate state and sample data; it never starts network listeners. `Unity.exe --state-dir C:\path\to\isolated-state` isolates manual tests from real pairing. Remote commands are disabled in preview mode.
 
@@ -98,4 +125,4 @@ Use `./scripts/run.ps1 -Demo` for an explicitly labeled, disconnected UI preview
 | `tests` | Protocol/security/integration checks and actual Kotlin Android protocol peer |
 | `scripts` | Build, portable publish, run and test entry points |
 
-The compatibility reference is [Linux protocol v1](../Unity_Linux/docs/protocol.md), [Bluetooth](../Unity_Linux/docs/bluetooth.md), [media](../Unity_Linux/docs/media-sync.md), and [device volume](../Unity_Linux/docs/device-volume.md). Native API references: [WinUI 3](https://learn.microsoft.com/windows/apps/winui/winui3/), [self-contained deployment](https://learn.microsoft.com/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps), [RFCOMM server](https://github.com/microsoft/Windows-universal-samples/blob/main/Samples/BluetoothRfcommChat/cs/Scenario2_ChatServer.xaml.cs), [NAudio](https://github.com/naudio/NAudio).
+The compatibility reference is [Linux protocol v1](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/protocol.md), [Bluetooth](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/bluetooth.md), [media](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/media-sync.md), and [device volume](https://github.com/MukhilDharan5/Unity_Linux/blob/main/docs/device-volume.md). Native API references: [WinUI 3](https://learn.microsoft.com/windows/apps/winui/winui3/), [self-contained deployment](https://learn.microsoft.com/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps), [RFCOMM server](https://github.com/microsoft/Windows-universal-samples/blob/main/Samples/BluetoothRfcommChat/cs/Scenario2_ChatServer.xaml.cs), [NAudio](https://github.com/naudio/NAudio).

@@ -40,7 +40,15 @@ public sealed class IdentityStore
     }
     public TrustedPhone? Find(string id) { lock (gate) return phones.GetValueOrDefault(id); }
     public void Trust(TrustedPhone phone) { lock (gate) { phones[phone.Id] = phone; Save(); } }
-    public void Revoke(string id) { lock (gate) { phones.Remove(id); Save(); } }
+    public void Revoke(string id) { lock (gate) { phones.Remove(id); ForgetUnlock(id); Save(); } }
+    private string UnlockPath(string id) { Wire.Require(Wire.IsHex(id, 32), "Invalid phone identity"); return Path.Combine(Root, "unlock-" + id + ".dat"); }
+    public void SaveUnlock(string id, string credential)
+    {
+        Wire.Require(Find(id) != null && credential.Length is > 0 and <= 128 && credential.All(c => c is >= ' ' and <= '~'), "Use a PIN or printable ASCII password of up to 128 characters");
+        var path = UnlockPath(id); File.WriteAllBytes(path + ".tmp", Protect(System.Text.Encoding.UTF8.GetBytes(credential), true)); File.Move(path + ".tmp", path, true);
+    }
+    public string? ReadUnlock(string id) => File.Exists(UnlockPath(id)) ? System.Text.Encoding.UTF8.GetString(Protect(File.ReadAllBytes(UnlockPath(id)), false)) : null;
+    public void ForgetUnlock(string id) => File.Delete(UnlockPath(id));
     public void SetEnabled(string id, string feature, bool enabled)
     {
         lock (gate) { if (!phones.TryGetValue(id, out var phone)) return; if (enabled) phone.Disabled.Remove(feature); else phone.Disabled.Add(feature); Save(); }

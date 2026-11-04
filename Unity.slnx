@@ -2,6 +2,7 @@
   <Configurations><Platform Name="x64"/></Configurations>
   <Folder Name="/src/">
     <Project Path="src/Unity.Core/Unity.Core.csproj" />
+    <Project Path="src/Unity.Bridge/Unity.Bridge.csproj" />
     <Project Path="src/Unity.Platform/Unity.Platform.csproj" />
     <Project Path="src/Unity.Windows/Unity.Windows.csproj" />
   </Folder>

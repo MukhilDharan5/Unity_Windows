@@ -41,6 +41,7 @@ foreach ($file in $sourceFiles) {
     $manifestFiles += [pscustomobject]@{ Path=$relative; Sha256=$sourceHash; Length=$file.Length }
 }
 $executable = Join-Path $applicationRoot 'Unity.exe'
+& (Join-Path $PSScriptRoot 'register-firefox.ps1') -ApplicationDirectory $applicationRoot
 $uninstaller = Join-Path $installRoot 'Uninstall.ps1'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Destination $uninstaller -Force
 

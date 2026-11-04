@@ -27,6 +27,11 @@ foreach ($path in $shortcutPaths) {
 }
 if ((Test-Path -LiteralPath $startMenuRoot) -and @(Get-ChildItem -LiteralPath $startMenuRoot -Force).Count -eq 0) { Remove-Item -LiteralPath $startMenuRoot }
 $registryPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\UnityWindows'
+$firefoxHost = 'HKCU:\Software\Mozilla\NativeMessagingHosts\org.unityconnect.firefox'
+if (Test-Path -LiteralPath $firefoxHost) {
+    $nativeManifest = (Get-Item -LiteralPath $firefoxHost).GetValue('')
+    if ($nativeManifest -is [string] -and $nativeManifest.StartsWith($installRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $firefoxHost }
+}
 $registered = Get-ItemProperty -LiteralPath $registryPath -ErrorAction SilentlyContinue
 if ($registered -and $registered.InstallLocation -eq $installRoot) { Remove-Item -LiteralPath $registryPath -Recurse -Force }
 

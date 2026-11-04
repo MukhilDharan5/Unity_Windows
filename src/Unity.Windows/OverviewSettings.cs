@@ -77,6 +77,10 @@ public sealed partial class MainWindow
         theme.SelectionChanged += (_, _) => { root.RequestedTheme = (ElementTheme)theme.SelectedIndex; ApplyPalette(); File.WriteAllText(Path.Combine(host.Store.Root, "appearance.txt"), theme.SelectedIndex.ToString()); };
         Ui.AddRow(appearance, Ui.Row("Appearance", "Follow Windows, or choose a light or dark appearance.", theme));
         BuildLocalCollectionSettings();
+        var firefox = Ui.Group(page, "Firefox continuity");
+        var firefoxEnabled = new ToggleSwitch { IsOn = services.Firefox.Enabled, IsEnabled = !demo, OnContent = "", OffContent = "" };
+        firefoxEnabled.Toggled += (_, _) => _ = RunAsync(() => { services.Firefox.SetEnabled(firefoxEnabled.IsOn); return Task.CompletedTask; });
+        Ui.AddRow(firefox, Ui.Row("Enable Firefox extension", "Install the native host with scripts/register-firefox.ps1. Enable Connect to Unity in the Session Continuity extension too.", firefoxEnabled));
         var pair = Ui.Group(page, "Pair devices");
         Ui.AddRow(pair, Ui.Row("Open pairing for Wi-Fi or Bluetooth", "New devices must be approved on this computer within 90 seconds.", Ui.Button("Discover", () => { host.OpenPairing(); RefreshPairing(); })));
         var address = string.Join(" · ", UnityHost.LocalAddresses().Select(a => a + ":" + (host.Port == 0 ? Wire.Port : host.Port)));
@@ -87,6 +91,11 @@ public sealed partial class MainWindow
         pairingRows = Ui.Stack(8); page.Children.Add(pairingRows); RefreshPairing();
         if (Selected != null)
         {
+            var screenAccess = Ui.Group(page, "Phone-initiated screen sharing");
+            var deviceId = selectedId!;
+            var unattended = new ToggleSwitch { IsOn = services.UnattendedAllowed(deviceId), IsEnabled = !demo, OnContent = "", OffContent = "" };
+            unattended.Toggled += (_, _) => _ = RunAsync(() => { services.SetUnattendedAllowed(deviceId, unattended.IsOn); return Task.CompletedTask; });
+            Ui.AddRow(screenAccess, Ui.Row("Allow this phone to start Windows sharing", "Allow screen viewing and mouse/keyboard control without a new Windows confirmation. Screen sharing must also be enabled below. Starts off for every phone.", unattended));
             var access = Ui.Group(page, "Permissions and capabilities", "Phone permissions stay under your control in Android. These switches also control this computer’s access.");
             var disabled = host.Store.Find(selectedId!)?.Disabled ?? [];
             var caps = Selected.Capabilities.OfType<JsonObject>().ToList();
@@ -121,5 +130,5 @@ public sealed partial class MainWindow
         var id = selectedId; var dialog = new ContentDialog { XamlRoot = root.XamlRoot, Title = "Unpair this device?", Content = "The phone will lose access until you pair it again.", PrimaryButtonText = "Unpair", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary) { host.Unpair(id); pageCache.Clear(); BuildPage(); }
     }
-    private static string FeatureName(string id) => id switch { "desktop_media" => "Windows media players", "sound" => "Device volume", "audio" => "Windows audio on phone", "lock" => "Remote locking", "screen" => "Screen sharing", _ => System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(id.Replace('_', ' ')) };
+    private static string FeatureName(string id) => id switch { "desktop_media" => "Windows media players", "sound" => "Device volume", "audio" => "Phone and Windows audio", "scrcpy" => "Phone screen and control (scrcpy)", "unlock" => "Wake and unlock phone", "lock" => "Remote locking", "screen" => "Screen sharing", _ => System.Globalization.CultureInfo.CurrentCulture.TextInfo.ToTitleCase(id.Replace('_', ' ')) };
 }

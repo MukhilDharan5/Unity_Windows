@@ -24,6 +24,13 @@ internal static partial class Program
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../..", ".tools", "test-state-" + Wire.Id()));
         try
         {
+            if (args.Length == 2 && args[0] == "--probe-bluetooth-audio")
+            {
+                var devices = await BluetoothAudio.DevicesAsync(); var device = devices.Single(d => d.Name == args[1]);
+                using var audio = new BluetoothAudio(); await audio.ConnectAsync(device.Id); Console.WriteLine(audio.Status); await Task.Delay(3000); return 0;
+            }
+            if (args.Length == 2 && args[0] == "--diagnose-bluetooth") { Console.WriteLine((await BluetoothDiagnostics.InspectAsync(args[1])).ToJsonString()); return 0; }
+            if (args.SequenceEqual(new[] { "--scrcpy-viewer" })) { Directory.CreateDirectory(root); await ScrcpyViewerAsync(root); Console.WriteLine($"{passed} real scrcpy viewer checks passed."); return 0; }
             if (args.SequenceEqual(new[] { "--probe-platform" }))
             {
                 await using var probeHost = new UnityHost(new IdentityStore(root));
@@ -92,6 +99,7 @@ internal static partial class Program
             await FeatureStateAsync(root);
             await AudioAsync(root);
             await ScreenAsync(root);
+            await ParityAsync(root);
             if (args.Length == 3) await KotlinAsync(root, args[0], args[1], args[2]);
             Console.WriteLine($"{passed} checks passed."); return 0;
         }
@@ -492,6 +500,7 @@ internal static partial class Program
             var bytes = new byte[length]; await stream.ReadExactlyAsync(bytes, ct.Token); return JsonNode.Parse(bytes)!.AsObject();
         }
         public Task Result(string id, JsonObject data) => Send(Wire.Object(("type", "result"), ("id", id), ("ok", true), ("error", ""), ("data", data)));
+        public async Task SendRaw(byte[] bytes) { await stream.WriteAsync(bytes); await stream.FlushAsync(); }
         public async Task<JsonObject> ReadCommand() { JsonObject value; do { value = await Read(); } while (value.Str("type") != "command"); return value; }
         public async Task SendBinary(byte[] bytes) { byte[] length = new byte[4]; BinaryPrimitives.WriteInt32BigEndian(length, bytes.Length); await stream.WriteAsync(length); await stream.WriteAsync(bytes); await stream.FlushAsync(); }
         public async Task<byte[]> ReadBinary() { using var ct = new CancellationTokenSource(5000); var header = new byte[4]; await stream.ReadExactlyAsync(header, ct.Token); var n = BinaryPrimitives.ReadInt32BigEndian(header); if (n is <= 0 or > 262144) throw new Exception("Invalid JPEG packet"); var bytes = new byte[n]; await stream.ReadExactlyAsync(bytes, ct.Token); return bytes; }

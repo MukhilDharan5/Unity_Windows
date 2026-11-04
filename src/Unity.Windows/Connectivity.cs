@@ -15,6 +15,18 @@ public sealed partial class MainWindow
     private void BuildConnectivity()
     {
         PageHeading("Connectivity", "Mobile hotspot and connected Bluetooth devices are reported by your phone. Enable Phone connectivity and Nearby devices in Unity on Android.");
+        var native = Ui.Group(page, "Windows Bluetooth phone connection", "Pairing saves trust. A service such as Unity or phone audio keeps the actual connection open.");
+        var nativePhones = new ComboBox { PlaceholderText = "Choose paired phone", MinWidth = 180 };
+        global::Windows.Devices.Enumeration.DeviceInformation[] audioDevices = [];
+        async Task FindPhones() { audioDevices = await Unity.Platform.BluetoothAudio.DevicesAsync(); nativePhones.ItemsSource = audioDevices.Select(d => d.Name).ToArray(); nativePhones.SelectedIndex = audioDevices.Length > 0 ? 0 : -1; }
+        var nativeButtons = Ui.Stack(8, true);
+        nativeButtons.Children.Add(Ui.Button("Refresh", () => _ = RunAsync(FindPhones)));
+        nativeButtons.Children.Add(Ui.Button("Connect phone audio", () => _ = RunAsync(async () => { Wire.Require(nativePhones.SelectedIndex >= 0, "Choose a paired phone"); await services.BluetoothAudio.ConnectAsync(audioDevices[nativePhones.SelectedIndex].Id); RefreshConnectivity(); })));
+        nativeButtons.Children.Add(Ui.Button("Disconnect audio", () => services.BluetoothAudio.Disconnect()));
+        Ui.AddRow(native, Ui.Row("Paired Bluetooth phone", "This native Windows connection can play phone media through the PC; it works independently of the Unity Android app.", nativePhones));
+        Ui.AddRow(native, nativeButtons);
+        labels["nativeBluetooth"] = Ui.Text(services.BluetoothAudio.Status, 12, dim: true); native.Children.Add(labels["nativeBluetooth"]);
+        if (!demo) _ = RunAsync(FindPhones);
         hotspotTriggerPending = false; bluetoothTriggersPending.Clear();
         var hotspot = Ui.Group(page, "Mobile Hotspot", "Mobile hotspot changes use your Samsung keyword routines. The switch follows the phone’s reported state.");
         phoneHotspot = new ToggleSwitch { OnContent = "On", OffContent = "Off" };
@@ -45,6 +57,7 @@ public sealed partial class MainWindow
     private void RefreshConnectivity()
     {
         if (currentPage != "Connectivity" || phoneHotspot is null || phoneBluetoothDevices is null) return;
+        if (labels.TryGetValue("nativeBluetooth", out var nativeStatus)) nativeStatus.Text = services.BluetoothAudio.Status;
         refreshingConnectivity = true;
         try
         {

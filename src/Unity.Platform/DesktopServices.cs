@@ -13,6 +13,7 @@ public sealed class DesktopServices : IAsyncDisposable
         public DeviceSession Parent = parent;
         public string Id = id, Feature = feature, Source = source;
         public bool Control = control;
+        public DisplayTarget? Monitor;
         public long Sequence = -1;
         public IDesktopDisplay? Display;
         public string DisplayError = "";
@@ -35,18 +36,39 @@ public sealed class DesktopServices : IAsyncDisposable
     private readonly UnityHost host;
     public DesktopMedia Media { get; } = new();
     public BluetoothServer Bluetooth { get; }
+    public BluetoothAudio BluetoothAudio { get; } = new();
+    public FirefoxBridge Firefox { get; }
+    private readonly ConcurrentDictionary<string, ScrcpySession> mirrors = [];
     private readonly ConcurrentDictionary<string, Route> routes = [];
     private readonly object streamGate = new();
     private readonly CancellationTokenSource life = new();
     private readonly Task publishTask;
     public Func<string, string, Task<bool>> ConfirmShare { get; set; } = (_, _) => Task.FromResult(false);
+    public string SharedDisplayName { get; set; } = "";
+    private readonly HashSet<string> unattended = [];
+    private readonly object unattendedGate = new();
+    public bool UnattendedAllowed(string id) { lock (unattendedGate) return host.Store.Find(id) != null && unattended.Contains(id); }
+    public void SetUnattendedAllowed(string id, bool allowed)
+    {
+        Wire.Require(host.Store.Find(id) != null, "Pair the phone first");
+        lock (unattendedGate) { if (allowed) unattended.Add(id); else unattended.Remove(id); SaveUnattended(); }
+    }
+    private void SaveUnattended()
+    {
+        var path = Path.Combine(host.Store.Root, "screen-access.json");
+        File.WriteAllText(path + ".tmp", System.Text.Json.JsonSerializer.Serialize(unattended)); File.Move(path + ".tmp", path, true);
+    }
     public event Action<string, byte[]>? ScreenFrame;
     public Func<byte[]>? CaptureFrame { get; set; }
     public Func<IDesktopDisplay> DisplayFactory { get; set; } = () => new DisplayBlanking();
     public Func<Stream, Action, CancellationToken, Task> StreamAudio { get; set; } = AudioStream.RunAsync;
+    public Func<Stream, Action, CancellationToken, Task> StreamBluetoothAudio { get; set; } = AudioStream.RunBluetoothAsync;
+    public Func<Stream, bool, Action, CancellationToken, Task> ReceiveAudio { get; set; } = PhoneAudio.ReceiveAsync;
     public DesktopServices(UnityHost host)
     {
-        this.host = host; Bluetooth = new(host);
+        this.host = host; Bluetooth = new(host); Firefox = new(host.Store.Root);
+        var screenAccess = Path.Combine(host.Store.Root, "screen-access.json");
+        if (File.Exists(screenAccess)) foreach (var id in System.Text.Json.JsonSerializer.Deserialize<string[]>(File.ReadAllText(screenAccess)) ?? []) if (Wire.IsHex(id, 32) && host.Store.Find(id) != null) unattended.Add(id);
         host.RequestHandler = RequestAsync; host.DesktopCapabilities = Capabilities;
         host.Changed += PolicyChanged;
         host.OperationResult += OperationResult;
@@ -55,6 +77,7 @@ public sealed class DesktopServices : IAsyncDisposable
     private void OperationResult(DeviceSession session, string id, bool ok, string error)
     {
         if (ok) return;
+        if (mirrors.TryGetValue(session.DeviceId, out var mirror) && mirror.Parent == session && mirror.Id == id) mirror.Dispose();
         foreach (var (key, route) in routes.Where(x => x.Value.Parent == session && x.Value.Id == id))
         {
             if (routes.TryRemove(new KeyValuePair<string, Route>(key, route)))
@@ -66,6 +89,8 @@ public sealed class DesktopServices : IAsyncDisposable
     }
     private void PolicyChanged()
     {
+        lock (unattendedGate) if (unattended.RemoveWhere(id => host.Store.Find(id) == null) > 0) SaveUnattended();
+        foreach (var mirror in mirrors.Values) if (!mirror.Parent.Connected || !mirror.Parent.Allows("scrcpy")) mirror.Dispose();
         foreach (var (key, route) in routes)
             if (!route.Parent.Connected || !route.Parent.Allows(route.Feature) || host.Store.Find(route.Parent.DeviceId)?.Disabled.Contains(route.Feature) != false)
                 if (routes.TryRemove(new KeyValuePair<string, Route>(key, route))) route.Dispose();
@@ -73,8 +98,8 @@ public sealed class DesktopServices : IAsyncDisposable
     private JsonArray Capabilities(string id)
     {
         var phone = host.Store.Find(id); var result = new JsonArray();
-        foreach (var feature in new[] { "lock", "screen", "desktop_media", "sound" })
-            result.Add(Wire.Object(("id", feature), ("status", phone?.Disabled.Contains(feature) != false ? "disabled" : "available"),
+        foreach (var feature in new[] { "lock", "screen", "desktop_media", "sound", "audio", "scrcpy" })
+            result.Add(Wire.Object(("id", feature), ("status", phone?.Disabled.Contains(feature) != false ? "disabled" : feature == "scrcpy" && !ScrcpySession.Available ? "unsupported" : "available"),
                 ("reason", feature == "screen" ? "Approve each Windows screen share in Unity. Share the primary display; blank local displays after opening the phone viewer." : "")));
         return result;
     }
@@ -95,7 +120,7 @@ public sealed class DesktopServices : IAsyncDisposable
                 {
                     try
                     {
-                        foreach (var (feature, value) in new[] { ("desktop_media", players), ("sound", sound) })
+                        foreach (var (feature, value) in new[] { ("desktop_media", players), ("sound", sound), ("connectivity", host.NetworkInfo()) })
                         {
                             if (value == null || !s.Allows(feature)) continue;
                             var key = s.Generation + feature; var wire = value.ToJsonString();
@@ -115,16 +140,24 @@ public sealed class DesktopServices : IAsyncDisposable
     {
         switch (feature)
         {
+            case "scrcpy":
+                if (action == "stop") { if (mirrors.TryGetValue(session.DeviceId, out var active)) { Wire.Require(active.Parent == session, "This share belongs to another connection"); active.Dispose(); } return Wire.Object(("state", "stopped")); }
+                Wire.Require(action == "start", "Unsupported scrcpy action"); return await StartScrcpyAsync(session, data.Bool("control", true));
             case "lock": Wire.Require(action == "lock" && NativeDesktop.LockWorkStation(), "Windows could not lock the workstation"); return Wire.Object(("state", "locked"));
             case "desktop_media": return await Media.ControlAsync(action, data);
             case "sound":
                 Wire.Require(data.Str("source") == "desktop", "Desktop requests can only control desktop volume");
                 var sound = Media.Volume(action, data); await session.SendEventAsync("sound", sound); return Wire.Object(("sound", sound));
+            case "audio":
+                if (action == "stop") return await StopAsync(session.DeviceId, "audio");
+                Wire.Require(action == "start", "Unsupported audio action");
+                return await StartAsync(host.Select(session.DeviceId, "audio", data.Str("transport", "auto")), "audio", data.Str("source", "desktop"), requestId: id);
             case "screen":
                 if (action == "start")
                 {
-                    Wire.Require(data.Str("source") == "desktop", "Phone requests may only share the Windows screen");
-                    return await StartAsync(session, "screen", "desktop", data.Bool("control", true), id, data.Bool("blank_display"));
+                    Wire.Require(data.Str("source") is "desktop" or "phone", "Invalid screen source");
+                    Wire.Require(!data.Bool("extend_display"), "Extended display requires a Windows virtual display driver; choose a connected display in Windows Unity instead");
+                    return await StartAsync(session, "screen", data.Str("source"), data.Bool("control", true), id, data.Bool("blank_display"));
                 }
                 if (action == "stop") return await StopAsync(session.DeviceId, "screen");
                 var route = routes.GetValueOrDefault(session.DeviceId + ":screen");
@@ -135,7 +168,7 @@ public sealed class DesktopServices : IAsyncDisposable
                     {
                         Wire.Require(!route.Closed, "Screen sharing ended");
                         var seq = data.Num("seq", -1); Wire.Require(seq >= 0 && seq > route.Sequence, "Stale screen input");
-                        route.Sequence = seq; NativeDesktop.InputEvent(data);
+                        route.Sequence = seq; NativeDesktop.InputEvent(data, route.Monitor);
                     }
                     return Wire.Object(("state", "performed"));
                 }
@@ -144,15 +177,26 @@ public sealed class DesktopServices : IAsyncDisposable
             default: throw new NotSupportedException("Unsupported desktop feature");
         }
     }
+    public async Task<JsonObject> StartScrcpyAsync(DeviceSession session, bool control = true)
+    {
+        Wire.Require(session.Allows("scrcpy") && ScrcpySession.Available, "Enable scrcpy and Shizuku on the phone and install Windows scrcpy components");
+        var mirror = new ScrcpySession(host, session);
+        if (!mirrors.TryAdd(session.DeviceId, mirror)) { mirror.Dispose(); throw new IOException("Stop the current scrcpy share first"); }
+        var started = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = Run();
+        return await started.Task;
+        async Task Run() { try { await mirror.RunAsync(control, started); } finally { mirrors.TryRemove(new KeyValuePair<string, ScrcpySession>(session.DeviceId, mirror)); mirror.Dispose(); } }
+    }
+    public void StopScrcpy(string deviceId) { if (mirrors.TryGetValue(deviceId, out var mirror)) mirror.Dispose(); }
     public async Task<JsonObject> StartAsync(DeviceSession session, string feature, string source = "desktop", bool control = true, string? requestId = null, bool blankDisplay = false)
     {
-        Wire.Require(feature is "screen" or "audio" && (feature != "screen" || source is "phone" or "desktop"), "Invalid stream");
+        Wire.Require(feature is "screen" or "audio" && source is "phone" or "desktop", "Invalid stream");
         Wire.Require(session.Allows(feature), "Enable this feature on both devices");
         Wire.Require(!blankDisplay || (feature == "screen" && source == "desktop" && control), "Display-off sharing requires mouse and keyboard control");
         var key = session.DeviceId + ":" + feature;
         Wire.Require(!routes.ContainsKey(key), "Stop the active stream first");
-        if (feature == "screen" && source == "desktop")
-            Wire.Require(await ConfirmShare(session.Name, control ? "Share the primary Windows display and allow this phone to use the mouse and keyboard?" : "Share the primary Windows display with this phone?"), "Windows screen sharing declined");
+        if (feature == "screen" && source == "desktop" && !(requestId != null && UnattendedAllowed(session.DeviceId)))
+            Wire.Require(await ConfirmShare(session.Name, control ? "Share the selected Windows display and allow this phone to use the mouse and keyboard?" : "Share the selected Windows display with this phone?"), "Windows screen sharing declined");
         Wire.Require(session.Connected && session.Allows(feature), "Stream connection or permission changed");
         var id = requestId ?? Wire.Id(); var route = new Route(session, id, feature, source, control) { RemoveToken = host.RemoveStream };
         lock (streamGate)
@@ -176,7 +220,8 @@ public sealed class DesktopServices : IAsyncDisposable
                         if (feature == "screen") session.CompleteStreamStart(id, Wire.Object(("state", "streaming"), ("source", source)));
                         host.PublishLocalState(session.DeviceId, feature, Wire.Object(("state", "streaming"), ("source", source)));
                     }
-                    if (feature == "audio") await StreamAudio(stream, Started, linked.Token);
+                    if (feature == "audio" && source == "phone") await ReceiveAudio(stream, session.Kind == "bluetooth", Started, linked.Token);
+                    else if (feature == "audio") await (session.Kind == "bluetooth" ? StreamBluetoothAudio : StreamAudio)(stream, Started, linked.Token);
                     else await ScreenAsync(route, stream, Started, linked.Token);
                 }
                 catch (Exception e)
@@ -200,7 +245,8 @@ public sealed class DesktopServices : IAsyncDisposable
                 route.StreamToken = token;
             }
             host.PublishLocalState(session.DeviceId, feature, Wire.Object(("state", "starting"), ("source", source)));
-            JsonObject data = feature == "audio" ? Wire.Object(("token", token), ("request_id", id), ("rate", 48000), ("channels", 2), ("frames", 480), ("format", "s16le")) :
+            var mono = feature == "audio" && session.Kind == "bluetooth";
+            JsonObject data = feature == "audio" ? Wire.Object(("token", token), ("request_id", id), ("source", source), ("rate", mono ? 16000 : 48000), ("channels", mono ? 1 : 2), ("frames", mono ? 160 : 480), ("format", "s16le")) :
                 Wire.Object(("token", token), ("request_id", id), ("source", source), ("control", source == "desktop" && control), ("blank_display", blankDisplay), ("format", "jpeg"), ("max_edge", 1280), ("max_pixels", 921600), ("max_bytes", 262144), ("fps", 15));
             var command = session.CommandAsync(feature, "start", data, id, TimeSpan.FromSeconds(120), route.Life.Token);
             // ScreenSharing.kt returns null on start. Only a real first JPEG completes it.
@@ -275,7 +321,12 @@ public sealed class DesktopServices : IAsyncDisposable
     }
     private async Task ScreenAsync(Route route, Stream stream, Action started, CancellationToken ct)
     {
-        using var capture = route.Source == "desktop" && CaptureFrame == null ? new DesktopCapture() : null;
+        if (route.Source == "desktop" && CaptureFrame == null)
+        {
+            route.Monitor = SharedDisplayName == "" ? DisplayTargets.All().FirstOrDefault(d => d.Primary) : DisplayTargets.All().FirstOrDefault(d => d.Name == SharedDisplayName);
+            Wire.Require(route.Monitor != null, "The selected Windows display disconnected; choose a display again");
+        }
+        using var capture = route.Source == "desktop" && CaptureFrame == null ? new DesktopCapture(route.Monitor!.Handle) : null;
         Task<byte[]> Next() => capture?.NextAsync(ct) ?? Task.FromResult(CaptureFrame!());
         byte[]? initial = route.Source == "desktop" ? await Next() : null;
         if (route.Source == "desktop" && route.Control)
@@ -323,7 +374,8 @@ public sealed class DesktopServices : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         host.Changed -= PolicyChanged; host.OperationResult -= OperationResult; life.Cancel();
+        foreach (var mirror in mirrors.Values) mirror.Dispose(); mirrors.Clear(); await Firefox.DisposeAsync();
         foreach (var route in routes.Values) route.Dispose(); routes.Clear(); NativeDesktop.ReleaseButtons();
-        Bluetooth.Dispose(); await publishTask; Media.Dispose(); life.Dispose();
+        BluetoothAudio.Dispose(); Bluetooth.Dispose(); await publishTask; Media.Dispose(); life.Dispose();
     }
 }

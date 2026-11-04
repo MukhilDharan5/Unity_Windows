@@ -50,10 +50,14 @@ public sealed partial class MainWindow : Window
     private bool renderingScreen;
     private DeviceView? Selected => deviceViews.FirstOrDefault(d => d.Id == selectedId);
     private JsonObject State => Selected?.State ?? new();
-    private static readonly (string Title, string Glyph)[] Pages = [("Overview", "\uE80A"), ("Notifications", "\uE7F4"), ("Messages", "\uE8BD"), ("Calls", "\uE717"), ("Files", "\uE8B7"), ("Photos", "\uEB9F"), ("Connectivity", "\uE701"), ("Media", "\uE8D6"), ("Remote Control", "\uE765"), ("Settings", "\uE713")];
+    private static readonly (string Title, string Glyph)[] Pages = [("Overview", "\uE80A"), ("Notifications", "\uE7F4"), ("Messages", "\uE8BD"), ("Calls", "\uE717"), ("Files", "\uE8B7"), ("Photos", "\uEB9F"), ("Connectivity", "\uE701"), ("Media", "\uE8D6"), ("Remote Control", "\uE765"), ("Firefox", "\uE774"), ("Settings", "\uE713")];
     public MainWindow(IdentityStore store, bool demo)
     {
         this.demo = demo; host = new(store); services = new(host); localCollection = new(store.Root);
+        services.Firefox.Changed += () => DispatcherQueue.TryEnqueue(RefreshFirefox);
+        services.BluetoothAudio.Changed += () => DispatcherQueue.TryEnqueue(RefreshConnectivity);
+        services.Bluetooth.Changed += QueueRefresh;
+        if (!demo) services.Firefox.Start();
         var themeFile = Path.Combine(store.Root, "appearance.txt");
         if (File.Exists(themeFile) && int.TryParse(File.ReadAllText(themeFile), out var theme) && theme is >= 0 and <= 2) root.RequestedTheme = (ElementTheme)theme;
         themeSettings = ThemeSettings.CreateForWindowId(AppWindow.Id);
@@ -184,6 +188,7 @@ public sealed partial class MainWindow : Window
             case "Connectivity": BuildConnectivity(); break;
             case "Remote Control": BuildRemote(); break;
             case "Settings": BuildSettings(); break;
+            case "Firefox": BuildFirefox(); break;
         }
         RefreshLive();
     }
