@@ -1,5 +1,19 @@
 # Windows validation
 
+## Current Windows 10 revision — 13 November 2026
+
+Host: Windows 10 build 19044 x64; project-local .NET SDK 10.0.404. Version 1.3 targets Windows 10 build 19041+ and Windows 11. The following evidence is separate from the historical Windows 11 results below.
+
+- `scripts/test.ps1`: **284 checks** with real TLS 1.3 loopback sessions, including original-file correlation, artwork ordering/track/hash guards, revocation, wrong pins and opt-in local API read/control boundaries.
+- `scripts/test.ps1 -CommunicationsUi`: **9 checks** against the real published WinUI windows with an isolated simulated Android TLS peer: Phone contacts/keypad/settings, Messages history/delivery state, uncertain-send text preservation and same-nonce explicit retry, removed shell tabs, disconnect clearing, and clean XAML lifecycle logs.
+- On this Windows 10 laptop, the actual M35 passed authenticated/encrypted RFCOMM. Its media Audio Source service was disabled; enabling only that service created a valid native media endpoint, and `AudioPlaybackConnection` opened successfully. Bluetooth bond keys were unchanged. The dual-boot Linux key store was not accessible for comparison.
+- `scripts/test.ps1 -PythonInterop`: **3 independent Python/OpenSSL checks** for exact certificate pin, HMAC authentication, multi-record Unicode duplex progress and rejection of TLS 1.2.
+- `scripts/test.ps1 -ProbePhoneMedia`: **7 native Windows checks**. Synthetic phone metadata appears in actual Windows Now Playing; native pause reaches the exact authenticated phone session, exported players are excluded from desktop discovery, and media revocation removes the native session. No real phone player or user media controls are used.
+- Release solution compilation and self-contained publish, including CLI, Linux-derived icon, upstream checksum-pinned scrcpy, docs and licenses.
+- Isolated self-contained `--demo --state-dir` startup reaches `UI ready` on this Windows 10 PC. No real local telemetry collection is enabled by these checks.
+
+These checks do not establish physical Android routing, Bluetooth radio throughput, carrier outcomes, capture latency, or cross-application gallery drag/clipboard acceptance. The [parity audit](parity.md) identifies unfinished platform/app work. Existing tests below are historical evidence, not new tests on this Windows 10 machine.
+
 ## Optional local collection revision
 
 The Windows CSV collector has **69 fixture-based checks**; the standard Windows suite passes **197 checks**. The Release solution and self-contained publish compile with zero warnings/errors. The published platform assembly matches the Release build. No real collection was enabled during validation. An earlier isolated `--demo --state-dir` preview reached `UI ready` without creating collection data. Computer Use was not approved to access Unity Phone Companion; the CSV location row and updated consent text have not been visually verified. See [sources, retention, consent and sensor limits](local-collection.md).

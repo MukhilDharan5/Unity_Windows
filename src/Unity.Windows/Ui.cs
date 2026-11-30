@@ -38,6 +38,7 @@ internal static class Ui
     public static void ConfigureWindow(Window window)
     {
         window.SystemBackdrop = null;
+        window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Unity.ico"));
         window.ExtendsContentIntoTitleBar = true;
         window.AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
         CaptionColors(window);

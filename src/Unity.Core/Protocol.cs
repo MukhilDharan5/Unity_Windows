@@ -8,8 +8,10 @@ namespace Unity.Core;
 public static class Wire
 {
     public const int Version = 1, Port = 17161, DiscoveryPort = 17162;
-    public const int MaxFrame = 524288, MaxText = 65536, Chunk = 49152;
+    public const int MaxFrame = 524288, MaxText = 65536, Chunk = 49152, BluetoothChunk = 8192;
+    public const int MaxPhoneCapabilities = 64;
     public const long MaxFile = 64L * 1024 * 1024;
+    public static double Double(this JsonNode? n, string key, double fallback = 0) => n?[key]?.GetValue<double>() ?? fallback;
     public static string Id() => Guid.NewGuid().ToString("N");
     public static string Secret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     public static bool IsHex(string s, int length) => s.Length == length && s.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -74,7 +76,7 @@ public static class Wire
     {
         Require(node is JsonArray, "Expected capabilities");
         var caps = (JsonArray)node!;
-        Require(caps.Count <= 32, "Too many capabilities");
+        Require(caps.Count <= MaxPhoneCapabilities, "Too many capabilities");
         var ids = new HashSet<string>();
         foreach (var c in caps)
         {

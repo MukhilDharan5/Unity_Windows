@@ -1,11 +1,13 @@
-param([switch]$Offline, [switch]$AndroidInterop, [switch]$ProbePlatform)
+param([switch]$Offline, [switch]$AndroidInterop, [switch]$ProbePlatform, [switch]$PythonInterop, [switch]$ProbePhoneMedia, [switch]$CommunicationsUi)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'environment.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $env:DOTNET_CLI_HOME = Join-Path $projectRoot '.tools/dotnet'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:NUGET_PACKAGES = Join-Path $projectRoot '.tools/packages'
 Push-Location $projectRoot
 try {
+    & (Join-Path $PSScriptRoot 'build-virtual-devices.ps1')
     $restoreArgs = @('restore', 'tests/Unity.Tests/Unity.Tests.csproj', '-m:1', '--nologo')
     if ($Offline) { $restoreArgs += @('--source', (Join-Path $env:USERPROFILE '.nuget/packages'), '-p:NuGetAudit=false') }
     & dotnet @restoreArgs
@@ -13,6 +15,9 @@ try {
     & dotnet build tests/Unity.Tests/Unity.Tests.csproj --no-restore -m:1 --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
     $testArguments = @()
+    if ($CommunicationsUi) { $testArguments = @('--communications-ui', (Join-Path $projectRoot 'dist/Unity/Unity.exe')) }
+    if ($PythonInterop) { $testArguments = @('--python-tls') }
+    if ($ProbePhoneMedia) { $testArguments = @('--probe-phone-media') }
     if ($ProbePlatform) { $testArguments = @('--probe-platform') }
     if ($AndroidInterop) {
         $studio = Join-Path ${env:ProgramFiles} 'Android/Android Studio'

@@ -19,19 +19,20 @@ public sealed partial class MainWindow
     private JsonObject desktopPlayers = new();
     private bool blankLaptopDisplay;
     private Button? displayToggle;
-    private string audioTransport = "auto";
+    private ComboBox? phoneOutputPicker;
+    private Button? usePhoneOutput;
+    private TextBlock? phoneOutputStatus;
+    private JsonObject[] phoneOutputs = [];
+    private string phoneOutputSignature = "";
     private void BuildMedia()
     {
         PageHeading("Media", "Listen, watch, and control playback on either device.");
         var audio = Ui.Group(page, "Audio routing");
-        var transport = new ComboBox { ItemsSource = new[] { "Automatic", "Wi-Fi stereo", "Bluetooth mono" }, SelectedIndex = audioTransport == "lan" ? 1 : audioTransport == "bluetooth" ? 2 : 0 };
-        transport.SelectionChanged += (_, _) => audioTransport = transport.SelectedIndex == 1 ? "lan" : transport.SelectedIndex == 2 ? "bluetooth" : "auto";
-        Ui.AddRow(audio, Ui.Row("Connection", "Applies when starting the next stream.", transport));
         var controls = Ui.Stack(8, true);
-        var start = Ui.Button("Play on phone", () => _ = RunAsync(async () => { await services.StartAsync(host.Select(selectedId ?? "", "audio", audioTransport), "audio"); })); featureButtons.Add((start, "audio")); controls.Children.Add(start);
-        var receive = Ui.Button("Play phone on Windows", () => _ = RunAsync(async () => await services.StartAsync(host.Select(selectedId ?? "", "audio", audioTransport), "audio", "phone"))); featureButtons.Add((receive, "audio")); controls.Children.Add(receive);
+        var start = Ui.Button("Play on phone", () => _ = RunAsync(() => services.StartAudioAsync(selectedId ?? ""))); featureButtons.Add((start, "audio")); controls.Children.Add(start);
+        var receive = Ui.Button("Play phone on Windows", () => _ = RunAsync(() => services.StartAudioAsync(selectedId ?? "", "phone"))); featureButtons.Add((receive, "audio")); controls.Children.Add(receive);
         controls.Children.Add(Ui.Button("Stop", () => _ = RunAsync(async () => { await services.StopAsync(selectedId ?? "", "audio"); })));
-        Ui.AddRow(audio, Ui.Row("Audio in either direction", "Wi-Fi carries stereo; Bluetooth uses 16 kHz mono. Phone audio asks for Android capture approval. Some phone apps prevent capture.", controls));
+        Ui.AddRow(audio, Ui.Row("Audio in either direction", "Windows audio uses Wi-Fi / LAN and mutes this PC while streaming. Phone audio uses Bluetooth and requires Android capture approval.", controls));
         labels["audioState"] = Ui.Text("No audio stream", 12, dim: true); labels["audioState"].Margin = new(16, 0, 16, 14); audio.Children.Add(labels["audioState"]);
         var volume = Ui.Group(page, "Device volume"); volumes.Clear();
         foreach (var source in new[] { "desktop", "phone" })
@@ -63,6 +64,19 @@ public sealed partial class MainWindow
             slider.KeyUp += Commit; body.Children.Add(slider); label.Margin = new(16, 0, 16, 12); body.Children.Add(label); Ui.AddRow(volume, body);
             volumes[source] = (slider, label, mute);
         }
+        var outputGroup = Ui.Group(page, "Phone media output", "Requires phone-side Shizuku authorization. Phone call audio uses its own Android routes.");
+        phoneOutputPicker = new ComboBox { MinWidth = 220 }; phoneOutputSignature = "";
+        Ui.AddRow(outputGroup, Ui.Row("Available outputs", "Selecting an entry alone does not change playback.", phoneOutputPicker));
+        var outputActions = Ui.Stack(8, true);
+        outputActions.Children.Add(ActionButton("Refresh outputs", "sound", "outputs", () => Wire.Object(("source", "phone"))));
+        usePhoneOutput = Ui.Button("Use output", () => _ = RunAsync(async () =>
+        {
+            var index = phoneOutputPicker.SelectedIndex; Wire.Require(index >= 0 && index < phoneOutputs.Length, "Choose a phone output first");
+            var output = phoneOutputs[index].Str("id"); Wire.Require(Wire.IsHex(output, 32), "Invalid output selection");
+            await CommandAsync("sound", "media_output", Wire.Object(("source", "phone"), ("output", output)));
+        })); outputActions.Children.Add(usePhoneOutput);
+        Ui.AddRow(outputGroup, Ui.Row("Change phone media route", "One change is requested only when you click Use output.", outputActions));
+        phoneOutputStatus = Ui.Text("Refresh outputs to query the phone", 12, dim: true); phoneOutputStatus.Margin = new(16, 0, 16, 12); outputGroup.Children.Add(phoneOutputStatus);
         Ui.Heading(page, "Now playing", "Choose a player on your computer or phone.");
         var pick = Ui.Group(page, "Players"); playerPicker = new ComboBox { MinWidth = 230, HorizontalAlignment = HorizontalAlignment.Stretch };
         playerPicker.SelectionChanged += (_, _) => RenderPlayer();
@@ -100,7 +114,7 @@ public sealed partial class MainWindow
         var player = players[index]; var desktop = player.Str("origin") == "desktop";
         var origin = Ui.Text(desktop ? "Windows media" : "Phone media", 12, dim: true); playerCard.Children.Add(origin);
         var image = new Image { Width = 220, Height = 220, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
-        if (player["artwork"] is JsonObject artwork) _ = RunAsync(async () => image.Source = await BitmapAsync(Wire.Preview(artwork)));
+        if (player["artwork"] is JsonObject artwork) _ = RunAsync(async () => image.Source = await BitmapAsync(MediaArtwork.Decode(artwork)));
         else playerCard.Children.Add(new FontIcon { Glyph = "\uE8D6", FontSize = 72, Height = 140, Foreground = Ui.Brush("UnitySecondary"), HorizontalAlignment = HorizontalAlignment.Center });
         if (player["artwork"] != null)
         {
@@ -109,11 +123,16 @@ public sealed partial class MainWindow
         foreach (var (text, size, bold) in new[] { (player.Str("title", "Nothing playing"), 28, true), (player.Str("artist"), 16, false), (player.Str("album"), 13, false) })
         { var label = Ui.Text(text, size, bold, !bold); label.TextAlignment = TextAlignment.Center; label.HorizontalAlignment = HorizontalAlignment.Center; playerCard.Children.Add(label); }
         var actions = (player["actions"] as JsonArray)?.Select(x => x!.GetValue<string>()).ToHashSet() ?? new HashSet<string> { "play", "pause", "next", "previous", "seek" };
-        var seek = new Slider { Minimum = 0, Maximum = Math.Max(1, player.Num("duration")), Value = player.Num("position"), IsEnabled = actions.Contains("seek") && !demo };
+        var seek = new Slider { Minimum = 0, Maximum = Math.Max(1, player.Num("duration")), Value = Math.Min(player.Num("position"), Math.Max(1, player.Num("duration"))), IsEnabled = player.Num("duration") > 0 && actions.Contains("seek") && !demo };
+        var targetDevice = selectedId;
         async Task Control(string action, JsonObject? extras = null)
         {
+            var currentIndex = playerPicker?.SelectedIndex ?? -1;
+            Wire.Require(targetDevice == selectedId && currentPage == "Media" && currentIndex >= 0 && currentIndex < players.Length &&
+                players[currentIndex].Str("session") == player.Str("session") && players[currentIndex].Str("track_id") == player.Str("track_id"), "The selected player or track changed");
             var data = extras ?? new(); if (player.Str("session").Length > 0) data["session"] = player.Str("session");
-            if (desktop) { data["track_id"] = player.Str("track_id"); await services.Media.ControlAsync(action, data); }
+            if (player.Str("track_id").Length > 0) data["track_id"] = player.Str("track_id");
+            if (desktop) { await services.Media.ControlAsync(action, data); }
             else await CommandAsync("media", action, data);
             await Task.Delay(250); await LoadPlayersAsync();
         }
@@ -129,6 +148,20 @@ public sealed partial class MainWindow
     {
         if (currentPage != "Media") return;
         UpdatePlayerChoices();
+        if (phoneOutputPicker != null && usePhoneOutput != null && phoneOutputStatus != null)
+        {
+            var output = State["sound"]?["media_output"] as JsonObject;
+            var signature = output?.ToJsonString() ?? "";
+            if (phoneOutputSignature != signature)
+            {
+                var before = phoneOutputPicker.SelectedIndex >= 0 && phoneOutputPicker.SelectedIndex < phoneOutputs.Length ? phoneOutputs[phoneOutputPicker.SelectedIndex].Str("id") : "";
+                phoneOutputSignature = signature; phoneOutputs = (output?["routes"] as JsonArray ?? new()).OfType<JsonObject>().ToArray();
+                phoneOutputPicker.ItemsSource = phoneOutputs.Select(r => r.Str("name") + (r.Bool("selected") ? " · Current" : "")).ToArray();
+                phoneOutputPicker.SelectedIndex = Math.Max(0, Array.FindIndex(phoneOutputs, r => r.Str("id") == before));
+            }
+            phoneOutputPicker.IsEnabled = usePhoneOutput.IsEnabled = Can("sound") && output?.Bool("available") == true && phoneOutputs.Length > 0;
+            phoneOutputStatus.Text = output == null ? "Refresh outputs to query the phone" : output.Bool("available") ? "Choose an output, then click Use output" : output.Str("error", "Phone media output is unavailable");
+        }
         if (labels.TryGetValue("audioState", out var audio))
         {
             audio.Text = State["audio"].Str("state", "No audio stream").Replace('_', ' ') + " " + State["audio"].Str("error");
@@ -213,11 +246,16 @@ public sealed partial class MainWindow
     private async Task UnlockPhoneAsync()
     {
         var device = selectedId ?? throw new IOException("Select a paired phone");
+        var result = await UnlockDeviceAsync(device);
+        if (result.Str("state") != "unlocked") throw new IOException(result.Str("reason", "Unlock this phone manually"));
+    }
+    private async Task<JsonObject> UnlockDeviceAsync(string device)
+    {
         var data = new JsonObject(); var credential = host.Store.ReadUnlock(device); if (credential != null) data["credential"] = credential;
         JsonObject result;
         try { result = await host.Select(device, "unlock").CommandAsync("unlock", "unlock", data, timeout: TimeSpan.FromSeconds(30)); }
         finally { data.Remove("credential"); }
-        if (result.Str("state") != "unlocked") throw new IOException(result.Str("reason", "Unlock this phone manually"));
+        return result;
     }
     private async Task ConfigureUnlockAsync()
     {

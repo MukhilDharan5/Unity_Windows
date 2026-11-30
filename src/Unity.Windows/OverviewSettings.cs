@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         if (Selected == null)
         {
             var setup = Ui.Group(page, "Connect your phone", "Use the same Unity companion you already use with Linux.");
-            Ui.AddRow(setup, Ui.Row("Pair an Android device", "Open Settings to see this computer’s address and verified fingerprint.", Ui.Button("Get started", () => navigation.SelectedIndex = 8, true)));
+            Ui.AddRow(setup, Ui.Row("Pair an Android device", "Open Settings to see this computer’s address and verified fingerprint.", Ui.Button("Get started", () => navigation.SelectedIndex = Pages.Length - 1, true)));
         }
     }
     private static Grid EntryRow(TextBox entry, Button button)
@@ -87,6 +87,7 @@ public sealed partial class MainWindow
         Ui.AddRow(pair, Ui.Row("Computer address", address.Length > 0 ? address : "No private LAN address. Connect this computer and phone to the same network."));
         var pin = new TextBox { Text = host.Store.Fingerprint, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new(0), Background = null, FontFamily = new("Consolas"), Margin = new(12), Header = "SHA-256 certificate fingerprint" }; Ui.AddRow(pair, pin);
         Ui.AddRow(pair, Ui.Row("Bluetooth", services.Bluetooth.Status));
+        Ui.AddRow(pair, Ui.Row("Windows / Linux dual boot", "Keep a separate Windows computer entry in Android Unity with this fingerprint. The Bluetooth address can be identical across operating systems. A working authenticated Unity Bluetooth link confirms the current OS bond; Paired alone does not confirm media or call audio."));
         Ui.AddRow(pair, Ui.Row("Pairing instructions", "On Android, open Settings → Computer connection. Enter this computer’s address, port and the full fingerprint shown above. Save and connect, then approve the phone here. For Bluetooth, pair in Windows Settings first and choose this computer on Android."));
         pairingRows = Ui.Stack(8); page.Children.Add(pairingRows); RefreshPairing();
         if (Selected != null)
@@ -111,13 +112,24 @@ public sealed partial class MainWindow
             Ui.AddRow(device, Ui.Row("Remove " + Selected.Name, "Pair again to give this phone access.", Ui.Button("Unpair", () => _ = RunAsync(UnpairAsync))));
         }
         var app = Ui.Group(page, "Unity for Windows");
+        var automation = new ToggleSwitch { IsOn = localApi.Enabled, IsEnabled = !demo, OnContent = "", OffContent = "" };
+        var automationControl = new ToggleSwitch { IsOn = localApi.AllowControl, IsEnabled = !demo && localApi.Enabled, OnContent = "", OffContent = "" };
+        automation.Toggled += (_, _) => _ = RunAsync(() => { localApi.SetAccess(automation.IsOn, automationControl.IsOn); automationControl.IsEnabled = automation.IsOn; if (!automation.IsOn) automationControl.IsOn = false; return Task.CompletedTask; });
+        automationControl.Toggled += (_, _) => _ = RunAsync(() => { localApi.SetAccess(automation.IsOn, automationControl.IsOn); return Task.CompletedTask; });
+        Ui.AddRow(app, Ui.Row("Local automation API", "Allow programs running as your Windows user to read connected device state through unityctl. Starts off.", automation));
+        Ui.AddRow(app, Ui.Row("Allow local automation controls", "Also allow these local programs to send commands and files to enabled paired devices. Pair approval remains in Unity.", automationControl));
+        var startup = new ToggleSwitch { IsOn = StartupSettings.Enabled, IsEnabled = !demo, OnContent = "", OffContent = "" };
+        startup.Toggled += (_, _) => _ = RunAsync(() => { StartupSettings.Enabled = startup.IsOn; return Task.CompletedTask; });
+        Ui.AddRow(app, Ui.Row("Start when I sign in", "Keep the companion connected in the notification area after Windows sign-in.", startup));
         Ui.AddRow(app, Ui.Row("Connection service", demo ? "Preview with sample data; network listeners are off." : host.Status));
+        Ui.AddRow(app, Ui.Row("Encrypted transport", "TLS 1.3 · " + TlsTransport.Backend));
         Ui.AddRow(app, Ui.Row("Keep connected", "Closing this window keeps Unity in the notification area. Right-click the icon or use Quit to stop it.", Ui.Button("Quit Unity", ExitApp)));
     }
     private void RefreshPairing()
     {
         if (pairingRows == null || currentPage != "Settings") return; pairingRows.Children.Clear();
         pairingRows.Children.Add(Ui.Text(host.PairingOpen ? "Pairing is open. Waiting for your phone…" : "Pairing is closed", 13, dim: true));
+        if (host.LastConnectionProblem.Length > 0) pairingRows.Children.Add(Ui.Text(host.LastConnectionProblem, 12, dim: true));
         foreach (var pending in host.PendingPairs)
         {
             var buttons = Ui.Stack(8, true); buttons.Children.Add(Ui.Button("Decline", () => host.Approve(pending.Id, false))); buttons.Children.Add(Ui.Button("Approve", () => host.Approve(pending.Id, true), true));

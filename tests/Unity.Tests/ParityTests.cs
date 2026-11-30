@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Pipes;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Unity.Core;
 using Unity.Platform;
@@ -44,21 +46,34 @@ internal static partial class Program
         Check(accepted == 2, "scrcpy accepts exactly video and control channels");
         await using (var platform = new DesktopServices(host))
         {
+            using var bluetoothListener = new TcpListener(IPAddress.Loopback, 0);
+            bluetoothListener.Start();
+            var port = ((IPEndPoint)bluetoothListener.LocalEndpoint).Port;
+            async Task AcceptBluetoothAsync(string type)
+            {
+                using var client = await bluetoothListener.AcceptTcpClientAsync();
+                await host.AcceptStreamAsync(client.GetStream(), "bluetooth", type);
+            }
+            var control = AcceptBluetoothAsync("hello");
+            using var phone = await Peer.Login(port, host.Store.Fingerprint, id, secret);
+            await Until(() => host.Sessions.Length == 2);
             platform.ReceiveAudio = async (stream, bluetooth, started, ct) =>
             {
-                Check(!bluetooth, "LAN phone audio negotiates stereo");
+                Check(bluetooth, "Bluetooth phone audio negotiates mono");
                 await Wire.WriteAsync(stream, Wire.Object(("type", "ready")), ct);
-                var pcm = new byte[1928]; await stream.ReadExactlyAsync(pcm, ct); long previous = -1; PhoneAudio.ValidatePacket(pcm, ref previous);
+                var pcm = new byte[328]; await stream.ReadExactlyAsync(pcm, ct); long previous = -1; PhoneAudio.ValidatePacket(pcm, ref previous);
                 Check(pcm[8] == 37, "phone-to-Windows TLS stream preserves exact PCM"); started(); await Task.Delay(Timeout.Infinite, ct);
             };
-            var start = platform.StartAsync(parent, "audio", "phone"); var command = await peer.ReadCommand();
-            Check(command.Data().Str("source") == "phone" && command.Data().Num("rate") == 48000, "phone capture request negotiates source and format");
-            using var audio = await Peer.Open(host.Port, host.Store.Fingerprint);
+            var start = platform.StartAudioAsync(id, "phone"); var command = await phone.ReadCommand();
+            Check(command.Data().Str("source") == "phone" && command.Data().Str("transport") == "bluetooth" && command.Data().Num("rate") == 16000, "phone capture request negotiates Bluetooth and the mono format");
+            var capture = AcceptBluetoothAsync("audio_hello");
+            using var audio = await Peer.Open(port, host.Store.Fingerprint);
             await audio.Send(Wire.Object(("type", "audio_hello"), ("version", 1), ("device_id", id), ("token", command.Data().Str("token"))));
-            await audio.Read(); var bytes = new byte[1928]; bytes[8] = 37; await audio.SendRaw(bytes);
-            await peer.Result(command.Str("id"), Wire.Object(("state", "sending"))); await start;
-            var stop = platform.StopAsync(id, "audio"); var stopping = await peer.ReadCommand(); await peer.Result(stopping.Str("id"), Wire.Object(("state", "stopped"))); await stop;
+            await audio.Read(); var bytes = new byte[328]; bytes[8] = 37; await audio.SendRaw(bytes);
+            await phone.Result(command.Str("id"), Wire.Object(("state", "sending"))); await start;
+            var stop = platform.StopAsync(id, "audio"); var stopping = await phone.ReadCommand(); await phone.Result(stopping.Str("id"), Wire.Object(("state", "stopped"))); await stop;
             Check(host.Devices()[0].State["audio"].Str("state") == "stopped", "phone audio stops and releases the owning route");
+            phone.Dispose(); await Task.WhenAll(control, capture);
         }
         host.Unpair(id); Check(!File.Exists(Path.Combine(host.Store.Root, "unlock-" + id + ".dat")), "unpairing deletes saved phone unlock credential");
         await FirefoxAsync(Path.Combine(root, "firefox"));

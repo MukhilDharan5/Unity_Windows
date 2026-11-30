@@ -20,6 +20,7 @@ public sealed partial class MainWindow : Window
     private readonly UnityHost host;
     private readonly DesktopServices services;
     private readonly LocalTelemetryCollection localCollection;
+    private readonly LocalApi localApi;
     private readonly bool demo;
     private readonly Grid root = new();
     private readonly ListView navigation = new() { SelectionMode = ListViewSelectionMode.Single, Background = null, Margin = new(12, 14, 12, 8) };
@@ -48,12 +49,16 @@ public sealed partial class MainWindow : Window
     private Image? screenImage;
     private byte[]? nextScreen;
     private bool renderingScreen;
+    private PhoneWindow? phoneApp;
+    private MessagesWindow? messagesApp;
     private DeviceView? Selected => deviceViews.FirstOrDefault(d => d.Id == selectedId);
     private JsonObject State => Selected?.State ?? new();
-    private static readonly (string Title, string Glyph)[] Pages = [("Overview", "\uE80A"), ("Notifications", "\uE7F4"), ("Messages", "\uE8BD"), ("Calls", "\uE717"), ("Files", "\uE8B7"), ("Photos", "\uEB9F"), ("Connectivity", "\uE701"), ("Media", "\uE8D6"), ("Remote Control", "\uE765"), ("Firefox", "\uE774"), ("Settings", "\uE713")];
-    public MainWindow(IdentityStore store, bool demo)
+    private static readonly (string Title, string Glyph)[] Pages = [("Overview", "\uE80A"), ("Notifications", "\uE7F4"), ("Files", "\uE8B7"), ("Photos", "\uEB9F"), ("Connectivity", "\uE701"), ("Media", "\uE8D6"), ("Remote Control", "\uE765"), ("Firefox", "\uE774"), ("Settings", "\uE713")];
+    public MainWindow(IdentityStore store, bool demo, bool background = false, int port = Wire.Port, bool enableBluetooth = true)
     {
         this.demo = demo; host = new(store); services = new(host); localCollection = new(store.Root);
+        localApi = new(host) { Execute = ExecuteLocalAsync };
+        if (!demo) localApi.Start();
         services.Firefox.Changed += () => DispatcherQueue.TryEnqueue(RefreshFirefox);
         services.BluetoothAudio.Changed += () => DispatcherQueue.TryEnqueue(RefreshConnectivity);
         services.Bluetooth.Changed += QueueRefresh;
@@ -112,15 +117,15 @@ public sealed partial class MainWindow : Window
         services.ScreenFrame += (id, bytes) => { if (id != screenDeviceId) return; nextScreen = bytes; DispatcherQueue.TryEnqueue(RenderScreen); };
         services.ConfirmShare = ConfirmShareAsync;
         AppWindow.Closing += (_, e) => { if (!exiting && tray != null) { e.Cancel = true; AppWindow.Hide(); } };
-        Closed += async (_, _) => { if (!demo) StopClipboardSync(); themeSettings.Changed -= ThemeSettingsChanged; clock.Stop(); tray?.Dispose(); await localCollection.DisposeAsync(); await services.DisposeAsync(); await host.DisposeAsync(); Application.Current.Exit(); };
-        clock.Tick += (_, _) => { if (currentPage == "Calls") RenderCalls(); if (currentPage == "Settings") { RefreshPairing(); RefreshLocalCollection(); } };
+        Closed += async (_, _) => { if (!demo) StopClipboardSync(); themeSettings.Changed -= ThemeSettingsChanged; clock.Stop(); tray?.Dispose(); await localApi.DisposeAsync(); await localCollection.DisposeAsync(); await services.DisposeAsync(); await host.DisposeAsync(); Application.Current.Exit(); };
+        clock.Tick += (_, _) => { if (currentPage == "Settings") { RefreshPairing(); RefreshLocalCollection(); } };
         clock.Start();
         navigation.SelectedIndex = 0;
         if (!demo)
         {
+            if (enableBluetooth) _ = StartBluetoothAsync();
             StartClipboardSync();
-            try { host.Start(); } catch (Exception e) { ShowNotice("Could not start Unity", e.Message, true); }
-            _ = StartBluetoothAsync();
+            try { host.Start(port); } catch (Exception e) { ShowNotice("Could not start Unity", e.Message, true); }
         }
         RefreshDevices();
         root.Loaded += (_, _) =>
@@ -129,6 +134,7 @@ public sealed partial class MainWindow : Window
             ApplyPalette(); UpdateTitleBarInsets();
             root.XamlRoot.Changed += (_, _) => UpdateTitleBarInsets();
             try { tray = new TrayIcon(WindowNative.GetWindowHandle(this), () => { AppWindow.Show(); Activate(); }, ExitApp); } catch (Exception e) { App.WriteLog(e.Message); }
+            if (tray != null) { tray.Actions = TrayActions; if (background) AppWindow.Hide(); }
             App.WriteLog("UI ready");
             if (!demo) _ = RunAsync(localCollection.InitializeAsync);
         };
@@ -137,10 +143,15 @@ public sealed partial class MainWindow : Window
         root.Drop += async (_, e) =>
         {
             if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return; var files = await e.DataView.GetStorageItemsAsync();
-            foreach (var file in files.OfType<global::Windows.Storage.StorageFile>()) await RunAsync(() => SendFileAsync(file.Path));
+            await RunAsync(() => { SelectFiles(files.OfType<global::Windows.Storage.StorageFile>().Select(file => file.Path)); return Task.CompletedTask; });
         };
     }
-    private async Task StartBluetoothAsync() { await services.Bluetooth.StartAsync(); QueueRefresh(); }
+    private async Task StartBluetoothAsync()
+    {
+        try { await services.StartBluetoothAsync(); }
+        catch (Exception error) { App.WriteLog("Bluetooth startup: " + error.Message); }
+        QueueRefresh();
+    }
     private void QueueRefresh()
     {
         if (refreshQueued) return; refreshQueued = true;
@@ -159,7 +170,7 @@ public sealed partial class MainWindow : Window
         var disconnected = !demo && oldSelection?.Links.Length > 0 && (Selected?.Links.Length ?? 0) == 0;
         if (before != selectedId || capabilitiesChanged || disconnected)
         {
-            pageCache.Clear(); conversation = null;
+            pageCache.Clear();
             if (disconnected) { screenWindow?.Close(); nextScreen = null; }
             BuildPage();
         }
@@ -180,8 +191,6 @@ public sealed partial class MainWindow : Window
         {
             case "Overview": BuildOverview(); break;
             case "Notifications": BuildNotifications(); break;
-            case "Messages": BuildMessages(); break;
-            case "Calls": BuildCalls(); break;
             case "Files": BuildFiles(); break;
             case "Photos": BuildPhotos(); break;
             case "Media": BuildMedia(); break;
@@ -199,7 +208,6 @@ public sealed partial class MainWindow : Window
         {
             case "Overview": RefreshOverview(); break;
             case "Notifications": RenderNotifications(); break;
-            case "Calls": RenderCalls(); break;
             case "Media": RefreshMediaStatus(); break;
             case "Connectivity": RefreshConnectivity(); break;
             case "Remote Control": RefreshScreenStatus(); break;
@@ -246,6 +254,10 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             if (feature == "phone_connectivity") return;
+            if (feature == "call_control" && data["phone_state"] is JsonObject phoneState && (phoneState["calls"] as JsonArray ?? new()).Any(c => c.Bool("canAnswer")))
+            {
+                OpenPhone(id); phoneApp?.ShowCallWindow();
+            }
             if (feature == "clipboard") { ApplyClipboard(id, data.Str("text")); return; }
             var title = feature switch { "files" => "File received", "urls" => "Web address received", "clipboard" => "Text received", "sms" => "Phone message updated", "notifications" => data.Str("app_name", "Phone notification"), "call_notifications" or "call_control" => "Phone call", _ => "Unity" };
             var incomingSms = feature == "sms" ? data["incoming"] as JsonObject : null;
@@ -260,17 +272,51 @@ public sealed partial class MainWindow : Window
                 "call_notifications" => data.Str("state") == "ringing",
                 _ => true
             };
-            if (shouldAlert && !data.Bool("removed") && announced.Add(key)) tray?.Notify(title, text.Length > 180 ? text[..180] : text);
+            if (shouldAlert && !data.Bool("removed") && announced.Add(key)) tray?.Notify(title, text.Length > 180 ? text[..180] : text,
+                feature == "sms" ? () => OpenMessages(id, incomingSms.Str("address")) : feature is "call_control" or "call_notifications" ? () => { OpenPhone(id); phoneApp?.ShowCallWindow(); } : null);
             if (feature is "files" or "urls" or "clipboard") { activity = title + ": " + text; ShowNotice(title, text); }
-            if (feature == "sms" && currentPage == "Messages" && selectedId == id && Can("sms")) _ = LoadMessagesAsync();
         });
     }
     private void ExitApp() { exiting = true; Close(); }
+    private async Task<JsonObject> ExecuteLocalAsync(string id, string feature, string action, JsonObject data)
+    {
+        if (feature is "screen" or "audio")
+        {
+            if (action == "stop") return await services.StopAsync(id, feature);
+            Wire.Require(action == "start", "Use start or stop for streams");
+            if (feature == "audio") return await services.StartAudioAsync(id, data.Str("source", "desktop"));
+            return await services.StartAsync(host.Select(id, feature), feature, data.Str("source", "phone"), data.Bool("control", true), blankDisplay: data.Bool("blank_display"));
+        }
+        var session = host.Select(id, feature);
+        if (feature == "scrcpy")
+        {
+            if (action == "stop") { services.StopScrcpy(id); return Wire.Object(("state", "stopped")); }
+            Wire.Require(action == "start", "Use start or stop for scrcpy"); return await services.StartScrcpyAsync(session, data.Bool("control", true));
+        }
+        if (feature == "unlock") { Wire.Require(action == "unlock", "Unsupported unlock action"); return await UnlockDeviceAsync(id); }
+        return await session.CommandAsync(feature, action, data);
+    }
+    private TrayAction[] TrayActions()
+    {
+        void OpenPage(string title) { AppWindow.Show(); Activate(); Navigate(title); }
+        return [
+            new("Open Unity Phone", () => OpenPhone(selectedId)),
+            new("Open Unity Messages", () => OpenMessages(selectedId)),
+            new("Open pairing (90 seconds)", () => { host.OpenPairing(); OpenPage("Settings"); }, !demo),
+            new("Send files…", () => { OpenPage("Files"); _ = RunAsync(PickFilesAsync); }, !demo),
+            new(State["find"].Str("state") == "ringing" ? "Stop ringing" : "Find phone", () => _ = RunAsync(() => CommandAsync("find", State["find"].Str("state") == "ringing" ? "stop" : "ring")), Can("find")),
+            new("Phone screen (scrcpy)", () => _ = RunAsync(async () => { var id = selectedId ?? ""; if (Can("unlock")) await UnlockDeviceAsync(id); await services.StartScrcpyAsync(host.Select(id, "scrcpy"), true); }), Can("scrcpy")),
+            new("Media and audio", () => OpenPage("Media")),
+            new("Connectivity", () => OpenPage("Connectivity")),
+            new("Settings", () => OpenPage("Settings"))
+        ];
+    }
     private void ApplyPalette()
     {
         Ui.HighContrast = themeSettings.HighContrast;
         Ui.Palette = root.RequestedTheme == ElementTheme.Default ? root.ActualTheme : root.RequestedTheme;
         Ui.CaptionColors(this);
+        phoneApp?.ApplyAppearance(root.RequestedTheme); messagesApp?.ApplyAppearance(root.RequestedTheme);
         if (screenWindow != null)
         {
             if (screenWindow.Content is FrameworkElement content) content.RequestedTheme = root.RequestedTheme;
@@ -291,7 +337,7 @@ public sealed partial class MainWindow : Window
     private async Task PickFilesAsync()
     {
         var picker = new FileOpenPicker(); InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this)); picker.FileTypeFilter.Add("*");
-        var selected = await picker.PickMultipleFilesAsync(); foreach (var file in selected) await SendFileAsync(file.Path);
+        var selected = await picker.PickMultipleFilesAsync(); SelectFiles(selected.Select(file => file.Path));
     }
     private void OpenFolder() => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", Path.Combine(host.Store.Root, "Received")) { UseShellExecute = true });
 }

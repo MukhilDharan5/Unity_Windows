@@ -15,17 +15,28 @@ public sealed partial class MainWindow
     private void BuildConnectivity()
     {
         PageHeading("Connectivity", "Mobile hotspot and connected Bluetooth devices are reported by your phone. Enable Phone connectivity and Nearby devices in Unity on Android.");
-        var native = Ui.Group(page, "Windows Bluetooth phone connection", "Pairing saves trust. A service such as Unity or phone audio keeps the actual connection open.");
+        var native = Ui.Group(page, "Windows Bluetooth phone connection", "Unity data, media audio and cellular call audio are separate connections. Android Bluetooth settings may show Paired while Unity data is connected.");
         var nativePhones = new ComboBox { PlaceholderText = "Choose paired phone", MinWidth = 180 };
         global::Windows.Devices.Enumeration.DeviceInformation[] audioDevices = [];
-        async Task FindPhones() { audioDevices = await Unity.Platform.BluetoothAudio.DevicesAsync(); nativePhones.ItemsSource = audioDevices.Select(d => d.Name).ToArray(); nativePhones.SelectedIndex = audioDevices.Length > 0 ? 0 : -1; }
+        async Task FindPhones() { audioDevices = await Unity.Platform.BluetoothProfiles.PairedAsync(); nativePhones.ItemsSource = audioDevices.Select(d => d.Name).ToArray(); nativePhones.SelectedIndex = audioDevices.Length > 0 ? 0 : -1; }
         var nativeButtons = Ui.Stack(8, true);
         nativeButtons.Children.Add(Ui.Button("Refresh", () => _ = RunAsync(FindPhones)));
-        nativeButtons.Children.Add(Ui.Button("Connect phone audio", () => _ = RunAsync(async () => { Wire.Require(nativePhones.SelectedIndex >= 0, "Choose a paired phone"); await services.BluetoothAudio.ConnectAsync(audioDevices[nativePhones.SelectedIndex].Id); RefreshConnectivity(); })));
+        nativeButtons.Children.Add(Ui.Button("Connect phone audio", () => _ = RunAsync(async () => { Wire.Require(nativePhones.SelectedIndex >= 0, "Choose a paired phone"); await services.BluetoothAudio.ConnectPhoneAsync(audioDevices[nativePhones.SelectedIndex].Id); RefreshConnectivity(); })));
         nativeButtons.Children.Add(Ui.Button("Disconnect audio", () => services.BluetoothAudio.Disconnect()));
+        nativeButtons.Children.Add(Ui.Button("Check phone profile", () => _ = RunAsync(async () =>
+        {
+            Wire.Require(nativePhones.SelectedIndex >= 0, "Choose a paired phone"); var profile = await Unity.Platform.BluetoothProfiles.InspectAsync(audioDevices[nativePhones.SelectedIndex].Id);
+            ShowNotice("Windows Bluetooth profile", profile.Bool("mediaProfileEnabled") ? "The phone's media profile is enabled. Connect phone audio opens the receiver. Cellular call audio requires a separate hands-free profile." : "The phone is paired, but its media profile is disabled. Connect phone audio enables the built-in Windows Audio Source driver for this phone and opens its receiver.");
+        })));
+        nativeButtons.Children.Add(Ui.Button("Restart Unity Bluetooth", () => _ = RunAsync(services.Bluetooth.RestartAsync)));
         Ui.AddRow(native, Ui.Row("Paired Bluetooth phone", "This native Windows connection can play phone media through the PC; it works independently of the Unity Android app.", nativePhones));
         Ui.AddRow(native, nativeButtons);
         labels["nativeBluetooth"] = Ui.Text(services.BluetoothAudio.Status, 12, dim: true); native.Children.Add(labels["nativeBluetooth"]);
+        var reconnect = new ToggleSwitch { IsOn = services.BluetoothAudio.KeepConnected, OnContent = "", OffContent = "" };
+        reconnect.Toggled += (_, _) => services.BluetoothAudio.KeepConnected = reconnect.IsOn;
+        Ui.AddRow(native, Ui.Row("Reconnect media audio", "After an explicit connection, reconnect this phone's media receiver when it becomes available. Disconnect audio turns this off.", reconnect));
+        labels["unityLinks"] = Ui.Text("", 12, dim: true); native.Children.Add(labels["unityLinks"]);
+        Ui.AddRow(native, Ui.Row("Cellular call audio", "This unpackaged build controls Android calls through Unity Phone. A Windows hands-free call microphone is not implemented; media audio does not carry cellular calls."));
         if (!demo) _ = RunAsync(FindPhones);
         hotspotTriggerPending = false; bluetoothTriggersPending.Clear();
         var hotspot = Ui.Group(page, "Mobile Hotspot", "Mobile hotspot changes use your Samsung keyword routines. The switch follows the phone’s reported state.");
@@ -58,6 +69,7 @@ public sealed partial class MainWindow
     {
         if (currentPage != "Connectivity" || phoneHotspot is null || phoneBluetoothDevices is null) return;
         if (labels.TryGetValue("nativeBluetooth", out var nativeStatus)) nativeStatus.Text = services.BluetoothAudio.Status;
+        if (labels.TryGetValue("unityLinks", out var linkStatus)) linkStatus.Text = "Unity data: " + (Selected?.Links.Length > 0 ? string.Join(" + ", Selected.Links) : "Disconnected") + " · Media audio: " + (services.BluetoothAudio.IsConnected ? "Connected" : "Disconnected") + " · Call audio: phone endpoints";
         refreshingConnectivity = true;
         try
         {

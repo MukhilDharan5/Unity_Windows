@@ -1,4 +1,4 @@
-# Windows 11 appearance
+# Windows 10 and Windows 11 appearance
 
 The main window and phone-screen viewer use fully opaque, solid-color backgrounds. Window system backdrops are disabled, so the app does not show wallpaper or windows behind it. The title bar remains integrated into the window.
 
@@ -11,5 +11,7 @@ Buttons, text fields, combo boxes and navigation items use rounded rectangles wi
 System, Light and Dark appearances share this layout. Cached brushes change color in place when the theme changes, preserving text input, selection, scroll position and loaded content. High contrast uses Windows system colors. Appearance also follows through to the open phone viewer.
 
 App styling does not change Windows transparency or accessibility preferences. System caption buttons, resizing, window rounding and Snap Layouts remain managed by Windows.
+
+The executable, title/taskbar icon and notification-area icon use the exact [Unity Linux SVG](https://github.com/MukhilDharan5/Unity_Linux/blob/1461efe62b75f121aeccc6147f84782379dbc5cd/packaging/icons/org.unityconnect.Unity.svg), retained in `src/Unity.Windows/Assets/Unity.svg`. `scripts/update-icon.ps1` rasterizes that geometry at nine sizes into the committed ICO, without an image-generation service. Windows 10 retains its OS-native window border/caption behavior; Windows 11-only system effects are not promised on Windows 10.
 
 API reference: [custom title bars](https://learn.microsoft.com/windows/apps/develop/title-bar).

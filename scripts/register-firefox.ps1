@@ -2,7 +2,12 @@ param([string]$ApplicationDirectory = '', [switch]$Unregister)
 $ErrorActionPreference = 'Stop'
 $registry = 'HKCU:\Software\Mozilla\NativeMessagingHosts\org.unityconnect.firefox'
 if ($Unregister) { if (Test-Path -LiteralPath $registry) { Remove-Item -LiteralPath $registry }; return }
-if (-not $ApplicationDirectory) { $ApplicationDirectory = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Unity.Bridge.exe')) { $PSScriptRoot } else { Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/Unity' } }
+if (-not $ApplicationDirectory) {
+    $wpfDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/UnityWpf'
+    $ApplicationDirectory = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Unity.Bridge.exe')) { $PSScriptRoot }
+        elseif (Test-Path -LiteralPath (Join-Path $wpfDirectory 'Unity.Bridge.exe')) { $wpfDirectory }
+        else { Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/Unity' }
+}
 $application = [IO.Path]::GetFullPath($ApplicationDirectory)
 $hostExecutable = Join-Path $application 'Unity.Bridge.exe'
 if (-not (Test-Path -LiteralPath $hostExecutable -PathType Leaf)) { throw 'Publish the Windows build before registering Firefox.' }

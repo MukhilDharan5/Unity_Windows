@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
+using NAudio.Wave;
 using Unity.Core;
 using Unity.Platform;
 
@@ -24,10 +25,34 @@ internal static partial class Program
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../..", ".tools", "test-state-" + Wire.Id()));
         try
         {
-            if (args.Length == 2 && args[0] == "--probe-bluetooth-audio")
+            if (args.SequenceEqual(new[] { "--connection-lifecycle" })) { Directory.CreateDirectory(root); await ConnectionLifecycleAsync(root); Console.WriteLine($"{passed} connection lifecycle checks passed."); return 0; }
+            if (args.Length == 2 && args[0] == "--communications-ui") { Directory.CreateDirectory(root); await CommunicationsUiAsync(root, args[1]); Console.WriteLine($"{passed} native communication checks passed."); return 0; }
+            if (args.Length == 2 && args[0] == "--wpf-communications-ui") { Directory.CreateDirectory(root); await CommunicationsUiAsync(root, args[1], true); Console.WriteLine($"{passed} WPF communication checks passed."); return 0; }
+            if (args.SequenceEqual(new[] { "--list-bluetooth-audio" }))
             {
+                var devices = await BluetoothAudio.DevicesAsync();
+                var paired = await global::Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(global::Windows.Devices.Bluetooth.BluetoothDevice.GetDeviceSelectorFromPairingState(true));
+                Console.WriteLine(Wire.Object(("selector", global::Windows.Media.Audio.AudioPlaybackConnection.GetDeviceSelector()), ("audio", new JsonArray(devices.Select(d => (JsonNode)Wire.Object(("name", d.Name), ("id", d.Id), ("paired", d.Pairing.IsPaired))).ToArray())), ("paired", new JsonArray(paired.Select(d => (JsonNode)Wire.Object(("name", d.Name), ("id", d.Id))).ToArray()))).ToJsonString()); return 0;
+            }
+            if (args.Length == 2 && args[0] is "--inspect-bluetooth-profiles" or "--enable-bluetooth-media")
+            {
+                var paired = await BluetoothProfiles.PairedAsync(); var device = paired.Single(d => d.Name == args[1]);
+                if (args[0] == "--enable-bluetooth-media") await BluetoothProfiles.EnableMediaAsync(device.Id);
+                Console.WriteLine((await BluetoothProfiles.InspectAsync(device.Id)).ToJsonString()); return 0;
+            }
+            if (args.Length is 2 or 3 && args[0] == "--probe-bluetooth-audio")
+            {
+                var seconds = args.Length == 3 ? int.Parse(args[2]) : 3;
+                Wire.Require(seconds is >= 1 and <= 120, "Use a Bluetooth probe duration from 1 to 120 seconds");
                 var devices = await BluetoothAudio.DevicesAsync(); var device = devices.Single(d => d.Name == args[1]);
-                using var audio = new BluetoothAudio(); await audio.ConnectAsync(device.Id); Console.WriteLine(audio.Status); await Task.Delay(3000); return 0;
+                using var audio = new BluetoothAudio(); await audio.ConnectAsync(device.Id); Console.WriteLine(audio.Status);
+                for (var i = 0; i < seconds; i++)
+                {
+                    await Task.Delay(1000);
+                    Wire.Require(audio.IsConnected, "Windows Bluetooth audio disconnected: " + audio.Status);
+                }
+                Console.WriteLine($"Windows Bluetooth audio stayed open for {seconds} seconds.");
+                return 0;
             }
             if (args.Length == 2 && args[0] == "--diagnose-bluetooth") { Console.WriteLine((await BluetoothDiagnostics.InspectAsync(args[1])).ToJsonString()); return 0; }
             if (args.SequenceEqual(new[] { "--scrcpy-viewer" })) { Directory.CreateDirectory(root); await ScrcpyViewerAsync(root); Console.WriteLine($"{passed} real scrcpy viewer checks passed."); return 0; }
@@ -42,13 +67,46 @@ internal static partial class Program
             if (args.SequenceEqual(new[] { "--probe-audio" }))
             {
                 using var bytes = new MemoryStream(); using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                using var devices = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+                using var endpoint = devices.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
+                var wasMuted = endpoint.AudioEndpointVolume.Mute;
+                var tone = new BufferedWaveProvider(new WaveFormat(48000, 16, 2), TimeSpan.FromMilliseconds(500)) { ReadFully = true };
+                var toneSamples = new byte[48000 * 4 / 2];
+                for (var i = 0; i < toneSamples.Length / 4; i++)
+                {
+                    var sample = (short)(2000 * Math.Sin(2 * Math.PI * 800 * i / 48000));
+                    BinaryPrimitives.WriteInt16LittleEndian(toneSamples.AsSpan(i * 4), sample);
+                    BinaryPrimitives.WriteInt16LittleEndian(toneSamples.AsSpan(i * 4 + 2), sample);
+                }
+                tone.AddSamples(toneSamples);
+                await using var player = new WasapiPlayerBuilder().WithDevice(endpoint).WithLatency(20).Build();
+                player.Init(tone);
                 var watch = Stopwatch.StartNew();
-                try { await AudioStream.RunAsync(bytes, () => { Console.WriteLine($"Native audio ready in {watch.ElapsedMilliseconds} ms"); stop.CancelAfter(1500); }, stop.Token); } catch (OperationCanceledException) when (bytes.Length > 0) { }
+                var mutedWhileStreaming = false;
+                try
+                {
+                    await AudioStream.RunAsync(bytes, () =>
+                    {
+                        mutedWhileStreaming = endpoint.AudioEndpointVolume.Mute;
+                        if (mutedWhileStreaming) player.Play();
+                        Console.WriteLine($"Native audio ready in {watch.ElapsedMilliseconds} ms"); stop.CancelAfter(1500);
+                    }, stop.Token);
+                }
+                catch (OperationCanceledException) when (bytes.Length > 0) { }
+                finally { player.Stop(); }
+                Check(mutedWhileStreaming, "WASAPI mutes the endpoint while routing audio");
+                Check(endpoint.AudioEndpointVolume.Mute == wasMuted, "WASAPI restores the prior endpoint mute on stop");
                 bytes.Position = 0; Check((await Wire.ReadAsync(bytes)).Str("type") == "ready", "native WASAPI starts after captured PCM");
                 var remaining = bytes.Length - bytes.Position; Check(remaining >= 1928 && remaining % 1928 == 0, "native WASAPI emits fixed Android PCM packets");
-                var packet = new byte[1928]; long previous = -1; int count = 0;
-                while (bytes.Position < bytes.Length) { await bytes.ReadExactlyAsync(packet); var seq = BinaryPrimitives.ReadInt64BigEndian(packet); if (seq <= previous) throw new Exception("Native PCM sequence regressed"); previous = seq; count++; }
+                var packet = new byte[1928]; long previous = -1; int count = 0, peak = 0;
+                while (bytes.Position < bytes.Length)
+                {
+                    await bytes.ReadExactlyAsync(packet); var seq = BinaryPrimitives.ReadInt64BigEndian(packet); if (seq <= previous) throw new Exception("Native PCM sequence regressed"); previous = seq; count++;
+                    for (var offset = 8; offset < packet.Length; offset += 2)
+                        peak = Math.Max(peak, Math.Abs((int)BinaryPrimitives.ReadInt16LittleEndian(packet.AsSpan(offset))));
+                }
                 Check(count >= 50, "native PCM stays live across silent output");
+                Check(peak > 100, "WASAPI captures audio while local playback is muted");
                 Console.WriteLine("Audio probe keeps all bytes in memory and discards them on exit."); return 0;
             }
             if (args.SequenceEqual(new[] { "--probe-display" }))
@@ -92,14 +150,22 @@ internal static partial class Program
                 Directory.CreateDirectory(root); await TelemetryAsync(root);
                 Console.WriteLine($"{passed} local collection checks passed (fixture data only)."); return 0;
             }
+            if (args.SequenceEqual(new[] { "--python-tls" })) { await PythonTlsAsync(root); Console.WriteLine($"{passed} independent TLS checks passed."); return 0; }
+            if (args.SequenceEqual(new[] { "--probe-phone-media" })) { await NativeMediaAsync(root); Console.WriteLine($"{passed} native media checks passed."); return 0; }
             if (args.Length is not (0 or 3)) throw new ArgumentException("Expected either no arguments or JAVA ANDROID_PEER_JAR JSON_JAR");
             Directory.CreateDirectory(root); await UnitAsync(root);
+            await ArtworkAsync(root);
+            await GalleryOriginalAsync(root);
+            await LocalApiAsync(root);
+            await CommunicationsAsync(root);
+            await ConnectionLifecycleAsync(root);
             await TelemetryAsync(root);
             await IntegrationAsync(root);
             await FeatureStateAsync(root);
             await AudioAsync(root);
             await ScreenAsync(root);
             await ParityAsync(root);
+            await FullParityAsync(root);
             if (args.Length == 3) await KotlinAsync(root, args[0], args[1], args[2]);
             Console.WriteLine($"{passed} checks passed."); return 0;
         }
@@ -270,8 +336,10 @@ internal static partial class Program
         var live = new AudioPackets();
         await using var desktop = new DesktopServices(host) { StreamAudio = (stream, started, ct) => AudioStream.SendAsync(stream, live, started, ct) };
         using var peer = await Peer.Login(host.Port, host.Store.Fingerprint, id, secret); await Until(() => host.Sessions.Length == 1);
-        var session = host.Sessions[0]; var start = desktop.StartAsync(session, "audio"); var request = await peer.ReadCommand();
-        Check(request.Data().Num("rate") == 48000 && request.Data().Num("frames") == 480 && request.Data().Str("format") == "s16le", "audio startup matches existing Android PCM contract");
+        var session = host.Sessions[0];
+        await Reject(() => desktop.StartAudioAsync(id, "phone"), "phone audio does not fall back to LAN");
+        var start = desktop.StartAudioAsync(id); var request = await peer.ReadCommand();
+        Check(request.Data().Str("transport") == "lan" && request.Data().Num("rate") == 48000 && request.Data().Num("frames") == 480 && request.Data().Str("format") == "s16le", "Windows audio requests the Android LAN stereo PCM profile");
         using var side = await Peer.Open(host.Port, host.Store.Fingerprint);
         await side.Send(Wire.Object(("type", "audio_hello"), ("version", 1), ("device_id", id), ("token", request.Data().Str("token"))));
         live.Add(pcm.AsSpan(0, 1920), Environment.TickCount64);
@@ -283,7 +351,33 @@ internal static partial class Program
         await peer.Result(stop.Str("id"), Wire.Object(("state", "stopped")));
         await Until(() => host.Devices()[0].State["audio"].Str("state") == "failed");
         Check(host.Devices()[0].State["audio"].Str("error").Contains("Test output disconnected"), "capture failure remains visible on Windows");
+
+        using var alternate = new TcpListener(IPAddress.Loopback, 0);
+        alternate.Start();
+        var accept = Task.Run(async () => { using var client = await alternate.AcceptTcpClientAsync(); await host.AcceptStreamAsync(client.GetStream(), "bluetooth", "hello"); });
+        var port = ((IPEndPoint)alternate.LocalEndpoint).Port;
+        using var bluetooth = await Peer.Login(port, host.Store.Fingerprint, id, secret);
+        await Until(() => host.Sessions.Length == 2);
+        var phoneStart = desktop.StartAudioAsync(id, "phone");
+        var phoneRequest = await bluetooth.ReadCommand();
+        Check(phoneRequest.Data().Str("transport") == "bluetooth" && phoneRequest.Data().Num("rate") == 16000 && phoneRequest.Data().Num("channels") == 1, "phone capture uses Bluetooth mono when both links are available");
+        var stopping = desktop.StopAsync(id, "audio");
+        var stopped = await bluetooth.ReadCommand();
+        Check(stopped.Str("action") == "stop" && stopped.Data().Str("request_id") == phoneRequest.Str("id"), "audio stop identifies the cancelled stream");
+        await bluetooth.Result(stopped.Str("id"), Wire.Object(("state", "stopped")));
+        await stopping;
+        await Reject(() => phoneStart, "stopping before Bluetooth capture approval cancels startup");
+        var btDesktopStart = desktop.StartAudioAsync(id, "desktop", transport: "bluetooth");
+        var btDesktopReq = await bluetooth.ReadCommand();
+        Check(btDesktopReq.Data().Str("source") == "desktop" && btDesktopReq.Data().Str("transport") == "bluetooth" && btDesktopReq.Data().Num("rate") == 16000 && btDesktopReq.Data().Num("channels") == 1,
+            "Windows audio supports selectable Bluetooth 16 kHz mono transport");
+        var cancelBtDesktop = desktop.StopAsync(id, "audio");
+        var stoppedBtDesktop = await bluetooth.ReadCommand();
+        await bluetooth.Result(stoppedBtDesktop.Str("id"), Wire.Object(("state", "stopped")));
+        await cancelBtDesktop;
+        await Reject(() => btDesktopStart, "stopping before Bluetooth approval cancels desktop audio startup");
         host.Unpair(id);
+        await accept;
     }
     private static async Task UnitAsync(string root)
     {
@@ -472,18 +566,21 @@ internal static partial class Program
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); var output = await stdout; var error = await stderr;
         if (process.ExitCode != 0) throw new Exception("Kotlin peer failed: " + error + output); return output;
     }
-    private sealed class Peer(TcpClient client, SslStream stream) : IDisposable
+    private sealed class Peer(TcpClient client, Stream stream) : IDisposable
     {
         public static async Task<Peer> Open(int port, string fingerprint)
         {
             var client = new TcpClient(); await client.ConnectAsync(IPAddress.Loopback, port);
-            var tls = new SslStream(client.GetStream(), false, (_, cert, _, _) => cert != null && Convert.ToHexStringLower(SHA256.HashData(cert.GetRawCertData())) == fingerprint);
-            try { await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "Unity Windows", EnabledSslProtocols = SslProtocols.Tls13 }); return new(client, tls); }
-            catch { tls.Dispose(); client.Dispose(); throw; }
+            try { using var timeout = new CancellationTokenSource(5000); return new(client, await TlsTransport.ConnectAsync(client.GetStream(), fingerprint, timeout.Token)); }
+            catch { client.Dispose(); throw; }
         }
-        public static async Task<Peer> Login(int port, string pin, string id, string secret)
+        public static async Task<Peer> Login(int port, string pin, string id, string secret, JsonArray? capabilities = null)
         {
-            var peer = await Open(port, pin); await peer.Send(Hello(id)); var challenge = await peer.Read();
+            var peer = await Open(port, pin);
+            var hello = Hello(id);
+            if (capabilities != null) hello["capabilities"] = capabilities.DeepClone();
+            await peer.Send(hello);
+            var challenge = await peer.Read();
             var mac = Convert.ToHexStringLower(HMACSHA256.HashData(Convert.FromHexString(secret), Encoding.UTF8.GetBytes($"unity-v1:{id}:{challenge.Str("nonce")}")));
             await peer.Send(Wire.Object(("type", "proof"), ("mac", mac)));
             Check((await peer.Read()).Str("type") == "ready", "authenticated TLS ready"); Check((await peer.Read()).Str("type") == "capabilities", "desktop capabilities after ready"); return peer;

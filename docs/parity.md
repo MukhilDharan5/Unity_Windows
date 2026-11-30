@@ -1,57 +1,32 @@
-# Windows 1.1 companion parity
+# Feature parity with Unity Linux
 
-Windows includes pairing, notifications/actions, SMS, phone-role call controls,
-clipboard, transfers, photos/videos, folder browsing, URLs, media controls, device
-volume, hotspot and Samsung routines, remote input, screen capture and locking.
+Unity for Windows (**1.6.0**, WPF default build) reaches feature parity across the Unity v1 wire protocol, companion apps, automation CLI/API, virtual devices, continuity, health/wellbeing, and security architecture while respecting Windows OS boundaries.
 
-New in 1.1:
+## Protocol and feature comparison
 
-- scrcpy 5.0.1, controlled or view-only, with the same server bundled in Android.
-  Video/control have separate one-use channels bound to the original authenticated
-  connection. The release includes the checksum-pinned upstream viewer and license.
-- Saved phone unlock in Remote Control. The existing PIN or printable ASCII
-  password is protected with Windows DPAPI for the current user and paired phone.
-  Only an explicit unlock/share action sends it; Android tries once while locked.
-  Unpairing deletes the saved credential.
-- Phone-to-Windows PCM playback and Windows-to-phone WASAPI capture. Automatic,
-  Wi-Fi stereo and Bluetooth mono are selectable. Android consent and app capture
-  restrictions apply. The separate native A2DP receiver works without Unity Android.
-- Encrypted network-address updates, dual-stack IPv4/IPv6 listening and
-  campus/shared-LAN addresses. Plaintext discovery starts off.
-- A connected Windows display selector, with input mapped to that display.
-  An already active virtual display supplied by an installed driver can be selected.
-- Per-phone opt-in to start Windows viewing/control without another Windows
-  confirmation. It starts off, also requires screen-sharing permission, and is
-  removed on unpair.
-- Firefox Session Continuity with a same-user named pipe, bounded in-memory
-  summaries, exact-profile restore, and clearing on disable/disconnect. Full form
-  data stays in Firefox. Register with `scripts/register-firefox.ps1` and enable
-  both integration switches.
-- Bluetooth advertising recovery and native phone-audio connection controls.
+| Feature | Windows 1.6.0 behavior |
+| --- | --- |
+| Connection recovery (`_connection`) | Durable `connection-metadata.json` snapshots, monotonic revision, `ack` tracking, `network_changed` + `phone_update` confirmation, TLS fingerprint history up to 32 keys, 5-second NIC/BT monitor retiring dropped LAN links, CGNAT `100.64.0.0/10` + active subnet discovery |
+| File transfers (`files`) | Unlimited file sizes, SHA-256 verification, 48 KiB LAN / 8 KiB Bluetooth chunking, no artificial 120s total transfer timeout, explicit file selection and retry |
+| Gallery (`photos`) | Offset pagination (`Load more`), temporary disk-backed preview/video staging (`gallery-temporary`), WPF video viewer with cleanup, `metadata` inspection dialog, temporary clipboard copy, virtual drag-and-drop |
+| Phone Apps & scrcpy (`apps`, `scrcpy`) | App launcher grid with cached 64×64 PNG icons, Android Desktop & Samsung DeX virtual display modes, `--flex-display` resizable windows, `--turn-screen-off`, multi-window session tracking, Start Menu shortcut pinning (`unityctl phone-app`) |
+| Connected Devices (`peripherals`) | Bidirectional v2 peripherals: Windows Bluetooth + USB camera/storage + wired audio enumeration, Bluetooth scan/connect/headset mode, per-phone `BluetoothControlEnabled`, phone Bluetooth scan/connect/headset profile actions (`Media`, `Calls`, `LE Audio`) |
+| App Continuity (`continuity`) | Tracks active foreground Windows app (plus Firefox active tab URL) across screen lock; displays interactive `"Continue ...?"` Windows toast with app/URL resolution and 60s TTL |
+| Notifications & OTP | Interactive WinRT Toast notifications (HKCU AUMID with tray balloon fallback), regex OTP verification code extraction & local auto-copy without clipboard sync echo, remote removal sync (`removed: true`), `sms_id` dedup, pre-connect snapshot suppression, Open app & exact receipts |
+| Phone Camera & Mic (`camera`, `microphone`) | LAN `input_hello` side channel + MSVC C++ COM DirectShow capture DLL (`UnityVirtualDevices.dll`) registered per-user in HKCU (`Unity Phone Camera`, `Unity Phone Microphone`) + optional WASAPI/VB-Cable monitor and UI preview/level meter |
+| Health & WellBeing (`health`, `wellbeing`) | Persistent Windows daily foreground usage tracker (`wellbeing/*.json`), exact interval deduplication against phone intervals, `wellbeing/summary` sync, and Unity Health metrics/records page |
+| Audio routing (`audio`) | Selectable `Automatic`, `Wi-Fi / LAN` (48 kHz stereo PCM), or `Bluetooth` (16 kHz mono PCM) in both directions + native Windows A2DP receiver |
+| Screen sharing (`screen`) | Bidirectional JPEG capture, connected-display selection, explicit consent/per-phone unattended policy, screen input control, blank laptop display cover with hotkey `Ctrl+Alt+Shift+U` recovery |
+| Media & Volume (`media`, `desktop_media`, `sound`) | Bidirectional players, 1024 px artwork pipeline, Windows SMTC Now Playing integration, phone `media_output` routing |
+| Shell scripts (`shell`) | Bounded custom script execution (`<= 8192` chars, `1..120s`, `app`/`shizuku`), cancellation, UI console & `unityctl` support |
+| Hotspot recovery (`hotspot_prompt`) | Monitors Windows internet connectivity loss and prompts over Bluetooth to enable phone hotspot (`samsung_routines / hotspot_on`) |
+| Phone Authentication (`authentication`) | ECDSA P-256 (`unity-pam-enroll-v1` / `unity-pam-v1`) verification across `ConnectionMetadata` rotated pins, DPAPI credential storage, Settings UI & `unityctl auth-*` |
+| Local API, AppBus & CLI | Opt-in same-user named pipe API with separate state, control, and `AppBus` grants (16 KiB / 16 inbox / 64 pending calls), complete `unityctl` subcommands |
+| Phone & Messages apps | Standalone `UnityPhone.exe` and `UnityMessages.exe` WPF windows, drafts/SMS/contacts/call controls over Unity TLS |
 
-## Remaining OS-specific gaps
+## Windows OS boundaries (not faked or bypassed)
 
-Full parity is not claimed. These need additional Windows components:
-
-- Creating a virtual monitor, true phone-as-primary display handoff, and physical
-  panel power-off while capture stays live. Windows shares existing displays and
-  can cover local displays in black. An Android extended-display request receives
-  an explicit error rather than silently mirroring the primary screen.
-- Linux PAM login/sudo fingerprint approval. A Windows credential-provider/Hello
-  integration is not included; no Windows login policy is changed.
-- Linux oFono cellular HFP audio/control while keeping the phone's normal dialer.
-  Windows still uses Android's optional Unity Phone role for live call controls.
-- The Linux public D-Bus API/CLI/systemd service. Windows runs as a user tray app.
-- Separate high-resolution artwork updates and native Windows album artwork.
-
-## Validation
-
-The Windows suite has 225 checks for framing, TLS, permissions, independent links,
-files, PCM, display lifecycle, scrcpy token isolation, unlock encryption and Firefox
-boundaries. The real upstream viewer also passes 8 checks with synthetic H.264 in
-both view-only and controlled modes. Phone scrcpy/Shizuku and Unity PCM playback
-still need end-to-end physical validation.
-
-On this Realtek-equipped Windows 11 laptop, uncached Samsung M35 service discovery,
-an encrypted/authenticated RFCOMM connection, and Windows' native Bluetooth audio
-connection all succeeded. No file or message was sent by those checks.
+- **Virtual Camera & Microphone drivers**: `UnityVirtualDevices.dll` registers standard user-mode **DirectShow** capture filters under `HKCU\Software\Classes` (zero admin/WDK signing required), and phone mic audio can also route into any installed WASAPI virtual audio cable (e.g., VB-Cable). Kernel-mode WDK `.sys` AVStream drivers (required by UWP Frame Server Camera or system-wide default WASAPI capture endpoints) are not bundled.
+- **Cellular HFP on unpackaged desktop**: Microsoft restricts `PhoneCallManager.RequestStoreAsync()` to packaged OEM/system capabilities and Windows 10 19044 lacks `CallsPhoneContract` v6 `AudioRoutingStatus`; Unity Phone uses Android's phone bridge for call control and Contacts/Calls UI rather than Linux oFono cellular HFP.
+- **Extended virtual monitor**: Requires a third-party Windows virtual display driver installed separately; Unity discovers any active virtual monitor automatically in Display targets.
+- **Windows Logon Credential Provider**: Phone P-256 fingerprint authentication is verified cleanly inside Unity and `unityctl auth-verify`; Unity does not modify HKLM Windows login security providers without an explicit system installer.

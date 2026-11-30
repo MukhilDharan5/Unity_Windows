@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Unity.Core;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 
 namespace Unity.Windows;
 
@@ -12,12 +14,19 @@ public sealed partial class MainWindow
     private StackPanel? browserPanel;
     private readonly Stack<string> browserHistory = new();
     private string browserId = "";
+    private readonly List<string> selectedFiles = [];
+    private StackPanel? selectedFilesPanel;
+    private bool sendingFiles;
     private void BuildFiles()
     {
         PageHeading("Files", "Drop files anywhere in Unity, or choose files below.");
         var send = Ui.Group(page, "Send to device", "All file types are supported, up to 64 MiB per file. Files arrive in Downloads/Unity on Android.");
-        var choose = Ui.Button("Choose files…", () => _ = RunAsync(PickFilesAsync), true); featureButtons.Add((choose, "files"));
+        var choose = Ui.Button("Choose files…", () => _ = RunAsync(PickFilesAsync), true);
         Ui.AddRow(send, Ui.Row("Select files", "Each transfer stays on its original authenticated connection.", choose));
+        selectedFilesPanel = Ui.Stack(8); Ui.AddRow(send, new Border { Child = selectedFilesPanel, Padding = new(16) });
+        var sendSelected = Ui.Button("Send selected files", () => _ = RunAsync(SendSelectedFilesAsync), true); featureButtons.Add((sendSelected, "files"));
+        Ui.AddRow(send, Ui.Row("Send selection", "Choose the destination phone in the sidebar. Failed files stay selected for an explicit retry.", sendSelected));
+        RenderSelectedFiles();
         var transfers = Ui.Group(page, "Received files"); Directory.CreateDirectory(Path.Combine(host.Store.Root, "Received"));
         Ui.AddRow(transfers, Ui.Row("Unity received files", "Only complete, SHA-256 verified files are saved. Files are never opened automatically.", Ui.Button("Open folder", OpenFolder)));
         foreach (var file in new DirectoryInfo(Path.Combine(host.Store.Root, "Received")).EnumerateFiles().Where(f => !f.Name.EndsWith(".part")).OrderByDescending(f => f.CreationTimeUtc).Take(12))
@@ -28,6 +37,41 @@ public sealed partial class MainWindow
         buttons.Children.Add(Ui.Button("Back", () => { if (browserHistory.Count == 0) return; browserId = browserHistory.Pop(); _ = RunAsync(async () => RenderBrowser(await CommandAsync("browsing", "list", Wire.Object(("id", browserId))))); }));
         Ui.AddRow(browse, Ui.Row("Browse phone files", "Enable file browsing and choose a folder on Android.", buttons));
         browserPanel = Ui.Stack(8); page.Children.Add(browserPanel);
+    }
+    private void SelectFiles(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            var file = new FileInfo(path);
+            Wire.Require(file.Exists && Wire.SafeName(file.Name), "Choose files with valid Windows names");
+            if (!selectedFiles.Contains(file.FullName, StringComparer.OrdinalIgnoreCase))
+            { Wire.Require(selectedFiles.Count < 64, "Send the current selection before adding more files"); selectedFiles.Add(file.FullName); }
+        }
+        Navigate("Files");
+    }
+    private void RenderSelectedFiles()
+    {
+        if (selectedFilesPanel == null || currentPage != "Files") return;
+        selectedFilesPanel.Children.Clear();
+        foreach (var path in selectedFiles.ToArray()) selectedFilesPanel.Children.Add(Ui.Row(Path.GetFileName(path), path,
+            Ui.Button("Remove", () => { selectedFiles.Remove(path); RenderSelectedFiles(); })));
+        if (selectedFiles.Count == 0) selectedFilesPanel.Children.Add(Ui.Text("No files selected", dim: true));
+    }
+    private async Task SendSelectedFilesAsync()
+    {
+        Wire.Require(!sendingFiles && selectedFiles.Count > 0 && selectedId != null, "Select files and a connected phone first");
+        sendingFiles = true; var target = selectedId;
+        try
+        {
+            foreach (var path in selectedFiles.ToArray())
+            {
+                Wire.Require(target == selectedId, "The selected phone changed; remaining files were kept");
+                await TransferReceiver.SendAsync(host.Select(target!, "files"), path);
+                selectedFiles.Remove(path); RenderSelectedFiles();
+                activity = "Sent " + Path.GetFileName(path); ShowNotice("File sent", activity);
+            }
+        }
+        finally { sendingFiles = false; }
     }
     private void RenderBrowser(JsonObject result)
     {
@@ -69,8 +113,29 @@ public sealed partial class MainWindow
             var thumbnailFrame = Ui.MediaFrame(image); thumbnailFrame.Height = 154; body.Children.Add(thumbnailFrame);
             var name = Ui.Text(item.Str("name"), 13, true); name.MaxLines = 2; body.Children.Add(name); body.Children.Add(Ui.Text(FormatSize(item.Num("size")), 12, dim: true));
             if (item.Str("mime").StartsWith("video/", StringComparison.Ordinal) || item.Str("kind") == "video") body.Children.Add(Ui.Text("Video · " + FormatTime(item.Num("duration")), 12, dim: true));
-            body.Children.Add(ActionButton("Download original", "photos", "get", () => Wire.Object(("id", id))));
-            gallery.Items.Add(Ui.Card(body, 12));
+            var original = Ui.Button("Download original", () => _ = RunAsync(async () => await GetPhotoOriginalAsync(device!, id))); featureButtons.Add((original, "photos")); body.Children.Add(original);
+            var copy = Ui.Button("Copy original file", () => _ = RunAsync(async () =>
+            {
+                var path = await GetPhotoOriginalAsync(device!, id); var file = await StorageFile.GetFileFromPathAsync(path);
+                Wire.Require(device == selectedId && Can("photos") && Can("files"), "The selected phone or permissions changed");
+                var data = new DataPackage { RequestedOperation = DataPackageOperation.Copy }; data.SetStorageItems([file]); Clipboard.SetContent(data);
+                ShowNotice("File copied", "Paste the verified original into File Explorer or another app.");
+            })); featureButtons.Add((copy, "photos")); body.Children.Add(copy);
+            var tile = Ui.Card(body, 12); tile.CanDrag = true;
+            tile.DragStarting += async (_, args) =>
+            {
+                var deferral = args.GetDeferral();
+                try
+                {
+                    args.Data.RequestedOperation = DataPackageOperation.Copy;
+                    var path = await GetPhotoOriginalAsync(device!, id);
+                    Wire.Require(device == selectedId && Can("photos") && Can("files"), "The selected phone or permissions changed");
+                    args.Data.SetStorageItems([await StorageFile.GetFileFromPathAsync(path)]);
+                }
+                catch (Exception e) { args.Cancel = true; ShowNotice("Photo could not be dragged", e.Message, true); }
+                finally { deferral.Complete(); }
+            };
+            gallery.Items.Add(tile);
             if (result.Bool("preview_supported"))
             {
                 var preview = await CommandAsync("photos", "preview", Wire.Object(("id", id), ("edge", 256)));
@@ -78,6 +143,14 @@ public sealed partial class MainWindow
                 if (preview["preview"] is JsonObject p) image.Source = await BitmapAsync(Wire.Preview(p));
             }
         }
+    }
+    private async Task<string> GetPhotoOriginalAsync(string device, string item)
+    {
+        Wire.Require(device == selectedId && currentPage == "Photos", "The selected gallery changed");
+        var session = host.Select(device, "photos");
+        var path = await session.DownloadOriginalAsync("photos", item);
+        Wire.Require(device == selectedId && currentPage == "Photos" && session.Connected && Can("photos") && Can("files"), "The selected gallery or connection changed");
+        return path;
     }
     private static async Task<BitmapImage> BitmapAsync(byte[] bytes)
     {

@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows10.0.26100.0</TargetFramework><SupportedOSPlatformVersion>10.0.22000.0</SupportedOSPlatformVersion></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows10.0.26100.0</TargetFramework><SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion></PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/Unity.Core/Unity.Core.csproj"/><ProjectReference Include="../../src/Unity.Platform/Unity.Platform.csproj"/></ItemGroup>
   <ItemGroup><None Include="../fixtures/preview.jpg" Link="preview.jpg" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
   <ItemGroup><None Include="../fixtures/scrcpy.h264" Link="scrcpy.h264" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
+  <ItemGroup><None Include="../TlsPeer.py" Link="TlsPeer.py" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
+  <ItemGroup><None Include="../communications-ui.ps1" Link="communications-ui.ps1" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
+  <ItemGroup><None Include="../wpf-communications-ui.ps1" Link="wpf-communications-ui.ps1" CopyToOutputDirectory="PreserveNewest"/></ItemGroup>
 </Project>

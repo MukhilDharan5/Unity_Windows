@@ -50,24 +50,34 @@ public sealed class AudioPackets
 
 public static class AudioStream
 {
-    // Keeping a silent render stream open makes loopback callbacks continue when no
-    // app is playing. It changes neither endpoint volume nor other apps' sessions.
+    private static readonly SemaphoreSlim outputLease = new(1);
+    public static bool IsRouting => outputLease.CurrentCount == 0;
+
+    // A silent render stream keeps loopback callbacks running between tracks.
     private sealed class Silence : IWaveProvider
     {
         public WaveFormat WaveFormat { get; } = new(48000, 16, 2);
         public int Read(Span<byte> buffer) { buffer.Clear(); return buffer.Length; }
     }
-    public static Task RunAsync(Stream stream, Action started, CancellationToken ct) => RunFormatAsync(stream, started, ct, false);
-    public static Task RunBluetoothAsync(Stream stream, Action started, CancellationToken ct) => RunFormatAsync(stream, started, ct, true);
-    private static async Task RunFormatAsync(Stream stream, Action started, CancellationToken ct, bool mono)
+
+    public static Task RunAsync(Stream stream, Action started, CancellationToken ct) => RunAsync(stream, started, ct, false);
+
+    public static async Task RunAsync(Stream stream, Action started, CancellationToken ct, bool mono)
     {
-        var packets = new AudioPackets(mono);
-        using var captureLife = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var capture = Task.Run(() => CaptureAsync(packets, captureLife.Token, mono));
-        try { await SendAsync(stream, packets, started, captureLife.Token).ConfigureAwait(false); }
-        finally { captureLife.Cancel(); await capture.ConfigureAwait(false); }
+        if (!await outputLease.WaitAsync(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false))
+            throw new IOException("Stop the current Windows audio stream first");
+        try
+        {
+            var packets = new AudioPackets(mono);
+            using var captureLife = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var capture = Task.Run(() => CaptureAsync(packets, mono, captureLife.Token));
+            try { await SendAsync(stream, packets, started, captureLife.Token).ConfigureAwait(false); }
+            finally { captureLife.Cancel(); await capture.ConfigureAwait(false); }
+        }
+        finally { outputLease.Release(); }
     }
-    private static async Task CaptureAsync(AudioPackets packets, CancellationToken ct, bool mono)
+
+    private static async Task CaptureAsync(AudioPackets packets, bool mono, CancellationToken ct)
     {
         try
         {
@@ -76,23 +86,63 @@ public static class AudioStream
             {
                 using var endpoint = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
                 await using var capture = new WasapiRecorderBuilder().WithDevice(endpoint).WithLoopbackCapture()
-                    .WithFormat(new WaveFormat(mono ? 16000 : 48000, 16, mono ? 1 : 2)).WithBufferLength(20).WithMmcssThreadPriority().Build();
+                    .WithFormat(new WaveFormat(48000, 16, 2)).WithBufferLength(20).WithMmcssThreadPriority().Build();
                 await using var keepAlive = new WasapiPlayerBuilder().WithDevice(endpoint).WithLatency(20).WithMmcssThreadPriority().Build();
                 var format = capture.WaveFormat;
-                Wire.Require(format.SampleRate == (mono ? 16000 : 48000) && format.Channels == (mono ? 1 : 2) && format.BitsPerSample == 16 && format.Encoding == WaveFormatEncoding.Pcm,
+                Wire.Require(format.SampleRate == 48000 && format.Channels == 2 && format.BitsPerSample == 16 && format.Encoding == WaveFormatEncoding.Pcm,
                     "Windows output cannot supply the requested PCM format");
                 bool reset = true;
+                var monoCarry = new byte[12];
+                var monoCarryCount = 0;
                 var stopped = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
                 capture.DataAvailable += (bytes, flags, _, _) =>
                 {
-                    packets.Add(bytes, Environment.TickCount64, reset || (flags & AudioClientBufferFlags.DataDiscontinuity) != 0); reset = false;
+                    var discontinuity = reset || (flags & AudioClientBufferFlags.DataDiscontinuity) != 0;
+                    reset = false;
+                    if (!mono)
+                    {
+                        packets.Add(bytes, Environment.TickCount64, discontinuity);
+                        return;
+                    }
+                    if (discontinuity) monoCarryCount = 0;
+                    ReadOnlySpan<byte> combined;
+                    byte[]? merged = null;
+                    if (monoCarryCount > 0)
+                    {
+                        merged = new byte[monoCarryCount + bytes.Length];
+                        monoCarry.AsSpan(0, monoCarryCount).CopyTo(merged);
+                        bytes.CopyTo(merged.AsSpan(monoCarryCount));
+                        combined = merged;
+                    }
+                    else combined = bytes;
+                    var blocks = combined.Length / 12;
+                    monoCarryCount = combined.Length % 12;
+                    if (monoCarryCount > 0) combined.Slice(blocks * 12, monoCarryCount).CopyTo(monoCarry);
+                    if (blocks > 0)
+                    {
+                        var monoBytes = new byte[blocks * 2];
+                        for (var i = 0; i < blocks; i++)
+                        {
+                            var b = i * 12;
+                            var s0 = (BinaryPrimitives.ReadInt16LittleEndian(combined.Slice(b, 2)) + BinaryPrimitives.ReadInt16LittleEndian(combined.Slice(b + 2, 2))) / 2;
+                            var s1 = (BinaryPrimitives.ReadInt16LittleEndian(combined.Slice(b + 4, 2)) + BinaryPrimitives.ReadInt16LittleEndian(combined.Slice(b + 6, 2))) / 2;
+                            var s2 = (BinaryPrimitives.ReadInt16LittleEndian(combined.Slice(b + 8, 2)) + BinaryPrimitives.ReadInt16LittleEndian(combined.Slice(b + 10, 2))) / 2;
+                            BinaryPrimitives.WriteInt16LittleEndian(monoBytes.AsSpan(i * 2), (short)((s0 + s1 + s2) / 3));
+                        }
+                        packets.Add(monoBytes, Environment.TickCount64, discontinuity);
+                    }
                 };
                 capture.RecordingStopped += (_, e) => stopped.TrySetResult(e.Exception ?? new IOException("Windows audio output stopped"));
                 keepAlive.PlaybackStopped += (_, e) => { if (e.Exception != null) stopped.TrySetResult(e.Exception); };
                 keepAlive.Init(new Silence());
-                capture.StartRecording(); keepAlive.Play();
+                // WASAPI loopback takes the mix before endpoint mute. Leave per-app
+                // levels alone so their audio remains in the stream to the phone.
+                var volume = endpoint.AudioEndpointVolume;
+                var restoreMute = volume.Mute;
                 try
                 {
+                    volume.Mute = true;
+                    capture.StartRecording(); keepAlive.Play();
                     while (true)
                     {
                         // A loopback client is fixed to an endpoint. Follow output changes
@@ -102,15 +152,21 @@ public static class AudioStream
                         using var current = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
                         if (current.ID != endpoint.ID) break;
                         if (stopped.Task.IsCompleted) throw await stopped.Task.ConfigureAwait(false);
+                        if (!volume.Mute) { restoreMute = false; volume.Mute = true; }
                     }
                 }
-                finally { capture.StopRecording(); keepAlive.Stop(); }
+                finally
+                {
+                    try { capture.StopRecording(); keepAlive.Stop(); }
+                    finally { if (volume.Mute != restoreMute) volume.Mute = restoreMute; }
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception e) { packets.Complete(new IOException("Windows audio capture failed: " + e.Message, e)); }
         finally { packets.Complete(); }
     }
+
     public static async Task SendAsync(Stream stream, AudioPackets packets, Action started, CancellationToken ct)
     {
         // Ready is backed by a complete captured packet, including real silence.

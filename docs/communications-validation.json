@@ -1,0 +1,35 @@
+{
+  "date": "2026-11-13",
+  "version": "1.3.0",
+  "host": "Windows 10 IoT Enterprise LTSC 2021 x64 build 19044",
+  "releaseBuild": { "passed": true, "warnings": 0, "selfContained": true },
+  "standardChecks": 284,
+  "nativeCommunicationsChecks": 9,
+  "nativeUiUsesSimulatedAndroid": true,
+  "installedVersion": "1.3.0",
+  "installedFilesHashVerified": 578,
+  "existingUnityIdentityPreserved": true,
+  "installedPhoneAndMessagesLaunchersVerified": true,
+  "liveObservation": {
+    "durationSeconds": 40,
+    "samples": 20,
+    "lanConnectedSamples": 20,
+    "bluetoothDataConnectedSamples": 19,
+    "mediaAudioConnectedSamples": 20,
+    "phoneUserReportedUnityConnected": true
+  },
+  "realSmsOrCallsSubmittedByTests": false,
+  "physicalBluetooth": {
+    "phoneModel": "SM-M356B",
+    "authenticatedEncryptedRfcomm": true,
+    "mediaProfileEnabledBefore": false,
+    "mediaProfileEnabledAfter": true,
+    "nativeMediaEndpointCreated": true,
+    "nativeMediaConnectionOpened": true,
+    "bondKeysChanged": false,
+    "linuxKeyStoreAccessible": false,
+    "linuxKeyComparisonPerformed": false
+  },
+  "remainingValidation": ["Windows 11 hardware", "real cellular and conference calls", "carrier SMS delivery"],
+  "remainingParity": ["Windows desktop cellular HFP audio and microphone"]
+}

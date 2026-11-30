@@ -9,15 +9,21 @@ if ($marker.ProductId -ne 'org.unityconnect.Windows') { throw 'Invalid Unity ins
 if ((Get-Item -LiteralPath $installRoot).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The install folder must not be a link.' }
 if (@(Get-ChildItem -LiteralPath $installRoot -Recurse -Force | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) { throw 'The install folder contains links; no files were removed.' }
 
-Get-Process Unity -ErrorAction SilentlyContinue | Where-Object {
+Get-Process -Name Unity,UnityPhone,UnityMessages,Unity.NativeHost -ErrorAction SilentlyContinue | Where-Object {
     $_.Path -and $_.Path.StartsWith($installRoot + '\', [StringComparison]::OrdinalIgnoreCase)
 } | Stop-Process
 
 $shell = New-Object -ComObject WScript.Shell
 $startMenuRoot = Join-Path ([Environment]::GetFolderPath('Programs')) 'Unity Phone Companion'
 $shortcutPaths = @(
+    (Join-Path $startMenuRoot 'Unity.lnk'),
+    (Join-Path $startMenuRoot 'Unity Phone.lnk'),
+    (Join-Path $startMenuRoot 'Unity Messages.lnk'),
     (Join-Path $startMenuRoot 'Unity Phone Companion.lnk'),
-    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Unity Phone Companion.lnk')
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Unity Phone Companion.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Unity.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Unity Phone.lnk'),
+    (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Unity Messages.lnk')
 )
 foreach ($path in $shortcutPaths) {
     if (Test-Path -LiteralPath $path) {
@@ -27,6 +33,11 @@ foreach ($path in $shortcutPaths) {
 }
 if ((Test-Path -LiteralPath $startMenuRoot) -and @(Get-ChildItem -LiteralPath $startMenuRoot -Force).Count -eq 0) { Remove-Item -LiteralPath $startMenuRoot }
 $registryPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\UnityWindows'
+$startupPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$startupCommand = (Get-ItemProperty -LiteralPath $startupPath -Name UnityWindows -ErrorAction SilentlyContinue).UnityWindows
+if ($startupCommand -is [string] -and $startupCommand.StartsWith('"' + $installRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    Remove-ItemProperty -LiteralPath $startupPath -Name UnityWindows
+}
 $firefoxHost = 'HKCU:\Software\Mozilla\NativeMessagingHosts\org.unityconnect.firefox'
 if (Test-Path -LiteralPath $firefoxHost) {
     $nativeManifest = (Get-Item -LiteralPath $firefoxHost).GetValue('')

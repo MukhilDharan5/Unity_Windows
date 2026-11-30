@@ -5,3 +5,10 @@
 dist/
 TestResults/
 *.user
+native/target/
+native/virtual_devices/*.obj
+native/virtual_devices/*.lib
+native/virtual_devices/*.exp
+native/virtual_devices/*.pdb
+native/virtual_devices/*.dll
+

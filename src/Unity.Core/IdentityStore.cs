@@ -8,13 +8,27 @@ namespace Unity.Core;
 public sealed record TrustedPhone(string Id, string Name, string Secret, HashSet<string> Disabled);
 public sealed class IdentityStore
 {
-    private sealed record Saved(string Certificate, List<TrustedPhone> Phones);
+    private sealed record Saved(
+        string Certificate,
+        List<TrustedPhone> Phones,
+        HashSet<string>? BluetoothControlDisabled = null,
+        bool? AutoCopyVerificationCodes = null,
+        bool? HotspotPromptEnabled = null,
+        bool? ContinuityEnabled = null,
+        HashSet<string>? LocalApiAppsAllowed = null);
     private readonly object gate = new();
     private readonly Dictionary<string, TrustedPhone> phones = [];
+    private readonly HashSet<string> bluetoothControlDisabled = [];
+    private bool autoCopyVerificationCodes = true;
+    private bool hotspotPromptEnabled = true;
+    private bool continuityEnabled = true;
     public string Root { get; }
     public X509Certificate2 Certificate { get; }
     public string Fingerprint => Convert.ToHexStringLower(SHA256.HashData(Certificate.RawData));
     public TrustedPhone[] Phones { get { lock (gate) return phones.Values.ToArray(); } }
+    public bool AutoCopyVerificationCodes { get { lock (gate) return autoCopyVerificationCodes; } }
+    public bool HotspotPromptEnabled { get { lock (gate) return hotspotPromptEnabled; } }
+    public bool ContinuityEnabled { get { lock (gate) return continuityEnabled; } }
     public IdentityStore(string root)
     {
         Root = Path.GetFullPath(root); Directory.CreateDirectory(Root);
@@ -25,6 +39,10 @@ public sealed class IdentityStore
             var saved = JsonSerializer.Deserialize<Saved>(Protect(File.ReadAllBytes(path), false)) ?? throw new InvalidDataException("Invalid identity store");
             Certificate = X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(saved.Certificate), null, X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.Exportable);
             foreach (var p in saved.Phones) { Wire.Require(Wire.IsHex(p.Id, 32) && Wire.IsHex(p.Secret, 64), "Invalid saved phone"); phones.Add(p.Id, p); }
+            if (saved.BluetoothControlDisabled != null) foreach (var id in saved.BluetoothControlDisabled) if (Wire.IsHex(id, 32)) bluetoothControlDisabled.Add(id);
+            if (saved.AutoCopyVerificationCodes is { } copyCodes) autoCopyVerificationCodes = copyCodes;
+            if (saved.HotspotPromptEnabled is { } hotspotPrompt) hotspotPromptEnabled = hotspotPrompt;
+            if (saved.ContinuityEnabled is { } continuity) continuityEnabled = continuity;
         }
         else
         {
@@ -40,7 +58,15 @@ public sealed class IdentityStore
     }
     public TrustedPhone? Find(string id) { lock (gate) return phones.GetValueOrDefault(id); }
     public void Trust(TrustedPhone phone) { lock (gate) { phones[phone.Id] = phone; Save(); } }
-    public void Revoke(string id) { lock (gate) { phones.Remove(id); ForgetUnlock(id); Save(); } }
+    public void Revoke(string id) { lock (gate) { phones.Remove(id); bluetoothControlDisabled.Remove(id); ForgetUnlock(id); ForgetAuthCredential(id); Save(); } }
+    public bool BluetoothControlEnabled(string id) { lock (gate) return phones.ContainsKey(id) && !bluetoothControlDisabled.Contains(id); }
+    public void SetBluetoothControl(string id, bool enabled)
+    {
+        lock (gate) { if (!phones.ContainsKey(id)) return; if (enabled) bluetoothControlDisabled.Remove(id); else bluetoothControlDisabled.Add(id); Save(); }
+    }
+    public void SetAutoCopyVerificationCodes(bool enabled) { lock (gate) { autoCopyVerificationCodes = enabled; Save(); } }
+    public void SetHotspotPromptEnabled(bool enabled) { lock (gate) { hotspotPromptEnabled = enabled; Save(); } }
+    public void SetContinuityEnabled(bool enabled) { lock (gate) { continuityEnabled = enabled; Save(); } }
     private string UnlockPath(string id) { Wire.Require(Wire.IsHex(id, 32), "Invalid phone identity"); return Path.Combine(Root, "unlock-" + id + ".dat"); }
     public void SaveUnlock(string id, string credential)
     {
@@ -49,13 +75,23 @@ public sealed class IdentityStore
     }
     public string? ReadUnlock(string id) => File.Exists(UnlockPath(id)) ? System.Text.Encoding.UTF8.GetString(Protect(File.ReadAllBytes(UnlockPath(id)), false)) : null;
     public void ForgetUnlock(string id) => File.Delete(UnlockPath(id));
+    private string AuthPath(string id) { Wire.Require(Wire.IsHex(id, 32), "Invalid phone identity"); return Path.Combine(Root, "auth-" + id + ".dat"); }
+    public void SaveAuthCredential(string id, string payloadJson)
+    {
+        Wire.Require(Find(id) != null && payloadJson.Length is > 0 and <= 16384, "Invalid phone authentication credential");
+        var path = AuthPath(id); File.WriteAllBytes(path + ".tmp", Protect(System.Text.Encoding.UTF8.GetBytes(payloadJson), true)); File.Move(path + ".tmp", path, true);
+    }
+    public string? ReadAuthCredential(string id) => File.Exists(AuthPath(id)) ? System.Text.Encoding.UTF8.GetString(Protect(File.ReadAllBytes(AuthPath(id)), false)) : null;
+    public void ForgetAuthCredential(string id) { if (File.Exists(AuthPath(id))) File.Delete(AuthPath(id)); }
     public void SetEnabled(string id, string feature, bool enabled)
     {
         lock (gate) { if (!phones.TryGetValue(id, out var phone)) return; if (enabled) phone.Disabled.Remove(feature); else phone.Disabled.Add(feature); Save(); }
     }
     private void Save()
     {
-        var saved = new Saved(Convert.ToBase64String(Certificate.Export(X509ContentType.Pfx)), phones.Values.ToList());
+        var saved = new Saved(Convert.ToBase64String(Certificate.Export(X509ContentType.Pfx)), phones.Values.ToList(),
+            bluetoothControlDisabled.Count > 0 ? new HashSet<string>(bluetoothControlDisabled) : null,
+            autoCopyVerificationCodes, hotspotPromptEnabled, continuityEnabled);
         var path = Path.Combine(Root, "identity.dat");
         var bytes = Protect(JsonSerializer.SerializeToUtf8Bytes(saved), true);
         File.WriteAllBytes(path + ".tmp", bytes); File.Move(path + ".tmp", path, true);

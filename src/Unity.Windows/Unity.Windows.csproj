@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
-    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
@@ -11,10 +11,12 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>false</SelfContained>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/Unity.ico</ApplicationIcon>
     <AssemblyName>Unity</AssemblyName>
     <RootNamespace>Unity.Windows</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Content Update="Assets\Unity.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../Unity.Core/Unity.Core.csproj" />
     <ProjectReference Include="../Unity.Platform/Unity.Platform.csproj" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.5.1" />

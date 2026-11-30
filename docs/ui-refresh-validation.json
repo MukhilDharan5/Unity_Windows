@@ -1,0 +1,872 @@
+{
+  "backend_started": false,
+  "companions": {
+    "back_keeps_draft": true,
+    "keypad": true,
+    "late_draft_preserves_edits": true,
+    "ok": true,
+    "quiet_snapshots": true,
+    "resize_checks": [
+      {
+        "app": "Unity Phone",
+        "dpi": 96,
+        "fits": true,
+        "height": 493,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 382
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 96,
+        "fits": true,
+        "height": 493,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 382
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 96,
+        "fits": true,
+        "height": 553,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 582
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 96,
+        "fits": true,
+        "height": 553,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 582
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 96,
+        "fits": true,
+        "height": 593,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 782
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 96,
+        "fits": true,
+        "height": 593,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 782
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 96,
+        "fits": true,
+        "height": 753,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 1082
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 96,
+        "fits": true,
+        "height": 753,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 1082
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 120,
+        "fits": true,
+        "height": 502,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 385
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 120,
+        "fits": true,
+        "height": 502,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 385
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 120,
+        "fits": true,
+        "height": 562,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 585
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 120,
+        "fits": true,
+        "height": 562,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 585
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 120,
+        "fits": true,
+        "height": 602,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 785
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 120,
+        "fits": true,
+        "height": 602,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 785
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 120,
+        "fits": true,
+        "height": 762,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 1085
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 120,
+        "fits": true,
+        "height": 762,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 1085
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 144,
+        "fits": true,
+        "height": 508,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 388
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 144,
+        "fits": true,
+        "height": 508,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 388
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 144,
+        "fits": true,
+        "height": 568,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 588
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 144,
+        "fits": true,
+        "height": 568,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 588
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 144,
+        "fits": true,
+        "height": 608,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 788
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 144,
+        "fits": true,
+        "height": 608,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 788
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 144,
+        "fits": true,
+        "height": 703,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 1088
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 144,
+        "fits": true,
+        "height": 703,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 1088
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 192,
+        "fits": true,
+        "height": 516,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 391
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 192,
+        "fits": true,
+        "height": 516,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 391
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 591
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 591
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 791
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 791
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 962
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 0,
+        "width": 962
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 96,
+        "fits": true,
+        "height": 493,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 382
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 96,
+        "fits": true,
+        "height": 493,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 382
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 96,
+        "fits": true,
+        "height": 553,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 582
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 96,
+        "fits": true,
+        "height": 553,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 582
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 96,
+        "fits": true,
+        "height": 593,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 782
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 96,
+        "fits": true,
+        "height": 593,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 782
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 96,
+        "fits": true,
+        "height": 753,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 1082
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 96,
+        "fits": true,
+        "height": 753,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 1082
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 120,
+        "fits": true,
+        "height": 502,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 385
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 120,
+        "fits": true,
+        "height": 502,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 385
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 120,
+        "fits": true,
+        "height": 562,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 585
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 120,
+        "fits": true,
+        "height": 562,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 585
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 120,
+        "fits": true,
+        "height": 602,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 785
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 120,
+        "fits": true,
+        "height": 602,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 785
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 120,
+        "fits": true,
+        "height": 762,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 1085
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 120,
+        "fits": true,
+        "height": 762,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 1085
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 144,
+        "fits": true,
+        "height": 508,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 388
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 144,
+        "fits": true,
+        "height": 508,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 388
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 144,
+        "fits": true,
+        "height": 568,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 588
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 144,
+        "fits": true,
+        "height": 568,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 588
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 144,
+        "fits": true,
+        "height": 608,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 788
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 144,
+        "fits": true,
+        "height": 608,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 788
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 144,
+        "fits": true,
+        "height": 703,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 1088
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 144,
+        "fits": true,
+        "height": 703,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 1088
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 192,
+        "fits": true,
+        "height": 516,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 391
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 192,
+        "fits": true,
+        "height": 516,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 391
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 591
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 591
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 791
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 791
+      },
+      {
+        "app": "Unity Phone",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 962
+      },
+      {
+        "app": "Unity Messages",
+        "dpi": 192,
+        "fits": true,
+        "height": 527,
+        "single_pane": true,
+        "subscriptions": 2,
+        "width": 962
+      }
+    ],
+    "resize_theme_keep_draft": true,
+    "responsive": true,
+    "revocation_clears_remote_state": true,
+    "secondary_link_preserves_view": true,
+    "shared_backend_queue": true,
+    "sms_submission": true,
+    "uncertain_retains_text": true,
+    "unedited_shared_draft_cleared": true
+  },
+  "details_available": true,
+  "dpi": 120,
+  "filter": true,
+  "native_controls": true,
+  "ok": true,
+  "pages": [
+    {
+      "actions": 4,
+      "columns": true,
+      "page": "Overview",
+      "rows": 7
+    },
+    {
+      "actions": 4,
+      "columns": true,
+      "page": "Notifications",
+      "rows": 2
+    },
+    {
+      "actions": 5,
+      "columns": true,
+      "page": "Files",
+      "rows": 0
+    },
+    {
+      "actions": 4,
+      "columns": true,
+      "page": "Photos",
+      "rows": 0
+    },
+    {
+      "actions": 8,
+      "columns": true,
+      "page": "Connectivity",
+      "rows": 3
+    },
+    {
+      "actions": 7,
+      "columns": true,
+      "page": "Media",
+      "rows": 1
+    },
+    {
+      "actions": 14,
+      "columns": true,
+      "page": "Remote Control",
+      "rows": 5
+    },
+    {
+      "actions": 3,
+      "columns": true,
+      "page": "Firefox",
+      "rows": 0
+    },
+    {
+      "actions": 13,
+      "columns": true,
+      "page": "Phone",
+      "rows": 0
+    },
+    {
+      "actions": 12,
+      "columns": true,
+      "page": "Messages",
+      "rows": 0
+    },
+    {
+      "actions": 7,
+      "columns": true,
+      "page": "Settings",
+      "rows": 3
+    }
+  ],
+  "quiet_overview": true,
+  "resize_checks": [
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Overview",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Notifications",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Files",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Photos",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Connectivity",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Media",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Remote Control",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Firefox",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Phone",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Messages",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 560,
+      "page": "Settings",
+      "width": 500
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Overview",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Notifications",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Files",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Photos",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Connectivity",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Media",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Remote Control",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Firefox",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Phone",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Messages",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 650,
+      "page": "Settings",
+      "width": 700
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Overview",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Notifications",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Files",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Photos",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Connectivity",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Media",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Remote Control",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Firefox",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Phone",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Messages",
+      "width": 1000
+    },
+    {
+      "fits": true,
+      "height": 800,
+      "page": "Settings",
+      "width": 1000
+    }
+  ],
+  "responsive": true,
+  "settings_preserved": true
+}
