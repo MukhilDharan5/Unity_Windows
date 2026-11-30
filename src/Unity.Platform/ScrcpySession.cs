@@ -129,7 +129,13 @@ public sealed class ScrcpySession : IDisposable
             using var closePipe = ct.Register(() => pipe.Dispose());
             var startup = StartupAsync();
             var exited = viewer.WaitForExitAsync(ct);
-            if (await Task.WhenAny(startup, exited) == exited) throw new IOException("scrcpy exited before connecting");
+            if (await Task.WhenAny(startup, exited) == exited)
+            {
+                var errText = "";
+                try { errText = (await stderr.WaitAsync(TimeSpan.FromMilliseconds(500))).Trim(); } catch { }
+                if (errText.Length > 0) host.Report("scrcpy: " + errText[..Math.Min(512, errText.Length)]);
+                throw new IOException(errText.Length > 0 ? "scrcpy exited: " + errText.Split('\n')[0].Trim() : "scrcpy exited before connecting");
+            }
             await startup;
             var relays = new List<Task>();
             try
