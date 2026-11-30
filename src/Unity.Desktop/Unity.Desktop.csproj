@@ -10,7 +10,7 @@
     <RootNamespace>Unity.Desktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>../Unity.Windows/Assets/Unity.ico</ApplicationIcon>
-    <Version>1.5.5</Version>
+    <Version>1.6.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Unity.Core/Unity.Core.csproj" />

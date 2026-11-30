@@ -57,6 +57,11 @@ $startupCommand = (Get-ItemProperty -LiteralPath $startupPath -Name UnityWindows
 $startupIsManaged = $startupCommand -is [string] -and $startupCommand.StartsWith('"' + $installRoot + '\', [StringComparison]::OrdinalIgnoreCase)
 if ($StartAtSignIn -and $startupCommand -and -not $startupIsManaged) { throw 'An unrelated UnityWindows sign-in entry already exists.' }
 & (Join-Path $PSScriptRoot 'register-firefox.ps1') -ApplicationDirectory $applicationRoot
+$virtualDevicesDll = Join-Path $applicationRoot 'UnityVirtualDevices.dll'
+if (Test-Path -LiteralPath $virtualDevicesDll -PathType Leaf) {
+    $regsvr = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\regsvr32.exe') -ArgumentList @('/s', "`"$virtualDevicesDll`"") -Wait -PassThru -NoNewWindow
+    if ($regsvr.ExitCode -ne 0) { Write-Warning "DirectShow virtual device registration exited with code $($regsvr.ExitCode)." }
+}
 $uninstaller = Join-Path $installRoot 'Uninstall.ps1'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Destination $uninstaller -Force
 
