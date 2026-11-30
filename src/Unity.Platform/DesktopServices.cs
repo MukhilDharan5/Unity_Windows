@@ -149,7 +149,7 @@ public sealed class DesktopServices : IAsyncDisposable
     private void OperationResult(DeviceSession session, string id, bool ok, string error)
     {
         if (ok) return;
-        foreach (var m in mirrors.Values.Where(m => m.Parent == session && m.Id == id)) m.Dispose();
+        foreach (var m in mirrors.Values.Where(m => m.Parent == session && m.Id == id)) m.Fail(error);
         foreach (var (key, route) in routes.Where(x => x.Value.Parent == session && x.Value.Id == id))
         {
             if (routes.TryRemove(new KeyValuePair<string, Route>(key, route)))

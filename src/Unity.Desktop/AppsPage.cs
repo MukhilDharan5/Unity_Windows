@@ -191,7 +191,7 @@ public sealed partial class MainWindow
             cardContent.Children.Add(top);
 
             var rowBtns = Ui.Stack(8, true);
-            var openBtn = Ui.Button("Open", () => _ = RunAsync(() => LaunchPhoneDisplayAsync(pkg, name, desktop: true, dex: appsUseDex)), true);
+            var openBtn = Ui.Button("Open", () => _ = RunAsync(() => LaunchPhoneDisplayAsync(pkg, name, desktop: false, dex: false)), true);
             featureButtons.Add((openBtn, "scrcpy"));
             openBtn.IsEnabled = demo || Can("scrcpy");
             rowBtns.Children.Add(openBtn);
@@ -213,7 +213,7 @@ public sealed partial class MainWindow
                 else
                 {
                     var icon = services.AppShortcuts.GetCachedIcon(selectedId!, pkg);
-                    var path = PhoneAppShortcuts.Pin(selectedId!, pkg, name, desktopMode: true, samsungDex: appsUseDex, iconPngPath: icon);
+                    var path = PhoneAppShortcuts.Pin(selectedId!, pkg, name, desktopMode: false, samsungDex: false, iconPngPath: icon);
                     ShowNotice("Pinned to Start Menu", $"Created {System.IO.Path.GetFileName(path)}");
                 }
                 RenderAppsGrid();

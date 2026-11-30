@@ -12,6 +12,7 @@ public static class ScrcpyBootstrap
         "scid", "log_level", "video_bit_rate", "audio", "max_size", "max_fps",
         "tunnel_forward", "clipboard_autosync", "cleanup", "control",
         "new_display", "flex_display", "display_ime_policy", "vd_destroy_content",
+        "vd_system_decorations", "keep_active",
         "power_off_on_close", "stay_awake", "power_on", "send_frame_meta", "downsize_on_error"
     ];
     public static JsonObject Validate(string[] args, bool control)
@@ -29,7 +30,7 @@ public static class ScrcpyBootstrap
         if (values.TryGetValue("log_level", out var lvl)) Wire.Require(lvl is "verbose" or "debug" or "info" or "warn" or "error", "Invalid scrcpy log level");
         foreach (var numKey in new[] { "video_bit_rate", "max_size", "max_fps" })
             if (values.TryGetValue(numKey, out var numVal)) Wire.Require(Regex.IsMatch(numVal, @"^\d{1,10}$"), $"Invalid scrcpy numeric option {numKey}");
-        foreach (var boolKey in new[] { "clipboard_autosync", "cleanup", "flex_display", "vd_destroy_content", "power_off_on_close", "stay_awake", "power_on", "send_frame_meta", "downsize_on_error" })
+        foreach (var boolKey in new[] { "clipboard_autosync", "cleanup", "flex_display", "vd_destroy_content", "vd_system_decorations", "keep_active", "power_off_on_close", "stay_awake", "power_on", "send_frame_meta", "downsize_on_error" })
             if (values.TryGetValue(boolKey, out var bVal)) Wire.Require(bVal is "true" or "false", $"Invalid scrcpy boolean option {boolKey}");
         if (values.TryGetValue("new_display", out var display)) Wire.Require(AllowedDisplays.Contains(display), "Unsupported scrcpy virtual display resolution");
         if (values.TryGetValue("display_ime_policy", out var ime)) Wire.Require(ime is "hide" or "local", "Invalid scrcpy IME policy");

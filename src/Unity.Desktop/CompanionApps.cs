@@ -21,7 +21,7 @@ public sealed partial class MainWindow
                 if (!string.IsNullOrEmpty(dev)) selectedId = dev;
                 var pkg = request.Str("package");
                 if (!string.IsNullOrEmpty(pkg))
-                    _ = RunAsync(() => LaunchPhoneDisplayAsync(pkg, pkg, request.Bool("desktop", true), request.Str("desktop_mode") == "samsung_dex"));
+                    _ = RunAsync(() => LaunchPhoneDisplayAsync(pkg, pkg, desktop: false, dex: false));
                 break;
             default: Show(); Activate(); break;
         }

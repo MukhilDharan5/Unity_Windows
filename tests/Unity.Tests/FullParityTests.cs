@@ -53,13 +53,14 @@ internal static partial class Program
         [
             "shell", "CLASSPATH=/data/local/tmp/scrcpy-server.jar", "app_process", "/",
             "com.genymobile.scrcpy.Server", "5.0.1", "scid=01234567", "log_level=info",
-            "video_bit_rate=4000000", "audio=false", "max_size=1280", "max_fps=30",
-            "tunnel_forward=true", "clipboard_autosync=false", "cleanup=false", "control=true",
-            "new_display=1920x1080/160", "flex_display=true", "display_ime_policy=hide"
+            "video_bit_rate=4000000", "audio=false", "max_size=2560", "max_fps=30",
+            "tunnel_forward=true", "clipboard_autosync=false", "power_on=false",
+            "new_display=960x1280/160", "flex_display=true", "display_ime_policy=hide",
+            "vd_system_decorations=false", "keep_active=true"
         ];
         var validatedScrcpy = ScrcpyBootstrap.Validate(flexBootstrap, true);
-        Check(validatedScrcpy.Str("new_display") == "1920x1080/160" && validatedScrcpy.Bool("flex_display"),
-            "ScrcpyBootstrap accepts pinned desktop virtual display, flex_display, and upstream 5.0.1 server options");
+        Check(validatedScrcpy.Str("new_display") == "960x1280/160" && validatedScrcpy.Bool("flex_display"),
+            "ScrcpyBootstrap accepts pinned virtual app display, flex_display, and upstream 5.0.1 server options");
         await Reject(() => Task.Run(() => ScrcpyBootstrap.Validate(flexBootstrap.Select(s => s.StartsWith("new_display=") ? "new_display=8000x8000/10" : s).ToArray(), true)),
             "ScrcpyBootstrap rejects arbitrary virtual display dimensions");
 

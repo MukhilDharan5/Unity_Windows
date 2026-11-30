@@ -50,7 +50,7 @@ unityctl launch-unity | launch-phone | launch-messages | launch-apps | launch-ga
 unityctl status | devices | list | discover | pairing [open] | pair DEVICE accept|reject | unpair DEVICE
 unityctl feature DEVICE FEATURE on|off | bluetooth-control DEVICE on|off
 unityctl snapshot DEVICE [FEATURE] | send DEVICE FILE | run DEVICE FEATURE ACTION [JSON]
-unityctl phone-app DEVICE PACKAGE [--desktop] [--dex] [--resizable] [--screen-off]
+unityctl phone-app DEVICE PACKAGE [--resizable] [--screen-off]
 unityctl mirror DEVICE [--desktop] [--dex] [--view-only] [--resizable] [--screen-off] [--display NAME]
 unityctl unlock DEVICE | unlock-setup DEVICE [SECRET] | unlock-forget DEVICE
 unityctl firefox [restore PROFILE CONTEXT]
@@ -149,8 +149,6 @@ static JsonObject BuildRequest(List<string> args)
                 {
                     switch (args[i])
                     {
-                        case "--desktop": data["desktop"] = true; break;
-                        case "--dex": data["desktop"] = true; data["desktop_mode"] = "samsung_dex"; break;
                         case "--resizable": data["resizable"] = true; break;
                         case "--screen-off": data["screen_off"] = true; break;
                         default: throw new ArgumentException("Unknown phone-app option: " + args[i]);

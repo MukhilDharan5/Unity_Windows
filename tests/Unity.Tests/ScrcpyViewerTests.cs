@@ -37,5 +37,24 @@ internal static partial class Program
             await Until(() => host.Devices()[0].State["scrcpy"].Str("state") == "stopped");
             await Task.Delay(100);
         }
+
+        // Verify Android error propagation preserves exact reason instead of masking as TaskCanceledException.
+        var failStart = services.StartScrcpyAsync(host.Sessions[0], new ScrcpySession.ScrcpyOptions(Control: true, App: "org.mozilla.firefox", Resizable: true));
+        var failCmd = await peer.ReadCommand();
+        Check(failCmd.Str("feature") == "scrcpy" && failCmd.Data().Str("app") == "org.mozilla.firefox" &&
+            !failCmd.Data().Bool("desktop") && failCmd.Data()["new_display"] == null && failCmd.Data().Bool("resizable"),
+            "app launch scrcpy command omits new_display and desktop to satisfy Android ScrcpyRequest.parse");
+        await peer.Send(Wire.Object(("type", "result"), ("id", failCmd.Str("id")), ("ok", false), ("data", Wire.Object()), ("error", "Start Shizuku and allow Unity")));
+        try
+        {
+            await failStart;
+            throw new Exception("FAIL expected scrcpy failure error");
+        }
+        catch (Exception ex)
+        {
+            Check(ex.Message.Contains("Start Shizuku and allow Unity", StringComparison.Ordinal) &&
+                !ex.Message.Contains("canceled", StringComparison.OrdinalIgnoreCase),
+                "Android scrcpy startup failure preserves exact error message instead of TaskCanceledException");
+        }
     }
 }

@@ -27,6 +27,7 @@ public sealed class ScrcpySession : IDisposable
     private readonly CancellationTokenSource life;
     private Process? viewer;
     private string? token;
+    private string? failureMessage;
     private int disposed;
 
     public static string Bundle => Path.Combine(AppContext.BaseDirectory, "scrcpy");
@@ -39,13 +40,25 @@ public sealed class ScrcpySession : IDisposable
         life = CancellationTokenSource.CreateLinkedTokenSource(parent.Token);
     }
 
+    internal void Fail(string error)
+    {
+        if (!string.IsNullOrWhiteSpace(error))
+            Interlocked.CompareExchange(ref failureMessage, error, null);
+        Dispose();
+    }
+
     public Task RunAsync(bool control, TaskCompletionSource<JsonObject> started) =>
         RunAsync(new ScrcpyOptions(Control: control), started);
 
     public async Task RunAsync(ScrcpyOptions options, TaskCompletionSource<JsonObject> started)
     {
-        Options = options;
+        // Android ScrcpyRequest.parse enforces app vs desktop exclusivity and control for virtual/screen-off modes.
+        Wire.Require(!(options.Desktop && options.App.Length > 0), "Choose either an app window or Android Desktop, not both");
+        var virtualDisplay = options.App.Length > 0 || options.Desktop;
         var control = options.Control;
+        Wire.Require((!virtualDisplay && !options.ScreenOff) || control, "Virtual displays and turning off the phone screen require control enabled");
+
+        Options = options;
         var ct = life.Token;
         var listener = new TcpListener(IPAddress.Loopback, 0);
         try
@@ -89,7 +102,7 @@ public sealed class ScrcpySession : IDisposable
                 : options.App.Length > 0
                     ? $"Unity · {options.App}"
                     : options.Desktop
-                        ? options.DesktopMode == "samsung_dex" ? "Unity · Samsung DeX" : "Unity · Android Desktop"
+                        ? options.DesktopMode == "samsung_dex" ? "Unity · Samsung DeX" : "Unity · Phone desktop"
                         : "Unity · Phone screen";
 
             foreach (var arg in new[]
@@ -98,10 +111,9 @@ public sealed class ScrcpySession : IDisposable
                 "--no-audio",
                 "--force-adb-forward",
                 "--tunnel-port=" + ((IPEndPoint)listener.LocalEndpoint).Port,
-                "--max-size=1280",
+                "--max-size=" + (virtualDisplay ? "2560" : "1280"),
                 "--max-fps=30",
                 "--video-bit-rate=4M",
-                "--no-cleanup",
                 "--no-clipboard-autosync",
                 "--window-title=" + title
             })
@@ -109,19 +121,28 @@ public sealed class ScrcpySession : IDisposable
                 info.ArgumentList.Add(arg);
             }
 
-            if (!control) info.ArgumentList.Add("--no-control");
-            if (options.ScreenOff) info.ArgumentList.Add("--turn-screen-off");
-            if (options.Desktop)
+            if (virtualDisplay)
             {
-                info.ArgumentList.Add("--new-display=1920x1080/160");
+                var displaySpec = options.Desktop ? "1920x1080/160" : (options.Resizable ? "960x1280/160" : "1080x1920/420");
+                info.ArgumentList.Add("--new-display=" + displaySpec);
+                info.ArgumentList.Add("--no-power-on");
+                info.ArgumentList.Add("--keep-active");
                 info.ArgumentList.Add("--display-ime-policy=hide");
+                if (!options.Desktop) info.ArgumentList.Add("--no-vd-system-decorations");
+                if (options.Resizable) info.ArgumentList.Add("--flex-display");
+                if (options.App.Length > 0)
+                {
+                    Wire.Require(PhoneAppShortcuts.IsSafePackage(options.App), "Invalid phone application package");
+                    info.ArgumentList.Add("--start-app=" + options.App);
+                }
             }
-            if (options.Resizable) info.ArgumentList.Add("--flex-display");
-            if (options.App.Length > 0)
+            else
             {
-                Wire.Require(PhoneAppShortcuts.IsSafePackage(options.App), "Invalid phone application package");
-                info.ArgumentList.Add("--start-app=" + options.App);
+                info.ArgumentList.Add("--no-cleanup");
             }
+
+            if (options.ScreenOff) info.ArgumentList.Add("--turn-screen-off");
+            if (!control) info.ArgumentList.Add("--no-control");
 
             viewer = Process.Start(info) ?? throw new IOException("scrcpy viewer could not start");
             var stderr = viewer.StandardError.ReadToEndAsync(ct);
@@ -129,23 +150,44 @@ public sealed class ScrcpySession : IDisposable
             using var closePipe = ct.Register(() => pipe.Dispose());
             var startup = StartupAsync();
             var exited = viewer.WaitForExitAsync(ct);
-            if (await Task.WhenAny(startup, exited) == exited)
+
+            async Task<IOException> ViewerExitedExceptionAsync()
             {
                 var errText = "";
                 try { errText = (await stderr.WaitAsync(TimeSpan.FromMilliseconds(500))).Trim(); } catch { }
                 if (errText.Length > 0) host.Report("scrcpy: " + errText[..Math.Min(512, errText.Length)]);
-                throw new IOException(errText.Length > 0 ? "scrcpy exited: " + errText.Split('\n')[0].Trim() : "scrcpy exited before connecting");
+                var firstLine = errText.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+                return new IOException(firstLine.Length > 0 ? "scrcpy exited: " + firstLine : "scrcpy exited before connecting");
             }
+
+            if (await Task.WhenAny(startup, exited) == exited)
+                throw await ViewerExitedExceptionAsync();
             await startup;
+
             var relays = new List<Task>();
             try
             {
                 foreach (var remote in ready)
                 {
-                    var local = await listener.AcceptTcpClientAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(20), ct);
+                    var localWait = listener.AcceptTcpClientAsync(ct).AsTask();
+                    if (await Task.WhenAny(localWait, exited, Task.Delay(TimeSpan.FromSeconds(20), ct)) != localWait)
+                    {
+                        if (exited.IsCompleted) throw await ViewerExitedExceptionAsync();
+                        ct.ThrowIfCancellationRequested();
+                        throw new TimeoutException("scrcpy viewer did not connect to the local tunnel");
+                    }
+                    var local = await localWait;
                     local.NoDelay = true;
-                    var stream = await remote.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
-                    relays.Add(RelayAsync(local, stream, ct));
+
+                    var streamWait = remote.Task;
+                    if (await Task.WhenAny(streamWait, exited, Task.Delay(TimeSpan.FromSeconds(20), ct)) != streamWait)
+                    {
+                        local.Dispose();
+                        if (exited.IsCompleted) throw await ViewerExitedExceptionAsync();
+                        ct.ThrowIfCancellationRequested();
+                        throw new TimeoutException("Phone did not open the scrcpy tunnel stream");
+                    }
+                    relays.Add(RelayAsync(local, await streamWait, ct));
                 }
                 listener.Stop();
                 var state = Wire.Object(
@@ -183,27 +225,35 @@ public sealed class ScrcpySession : IDisposable
                     ("version", ScrcpyBootstrap.Version),
                     ("control", control));
                 if (options.App.Length > 0) startData["app"] = options.App;
-                if (options.Desktop) startData["desktop"] = true;
-                if (options.DesktopMode.Length > 0) startData["desktop_mode"] = options.DesktopMode;
-                if (options.Resizable) startData["resizable"] = true;
+                if (options.Desktop)
+                {
+                    startData["desktop"] = true;
+                    startData["desktop_mode"] = options.DesktopMode == "samsung_dex" ? "samsung_dex" : "android";
+                }
+                if (virtualDisplay && options.Resizable) startData["resizable"] = true;
                 if (options.ScreenOff) startData["screen_off"] = true;
-                if (request.Str("new_display").Length > 0) startData["new_display"] = request.Str("new_display");
 
                 var command = Parent.CommandAsync("scrcpy", "start", startData, Id, TimeSpan.FromSeconds(60), ct);
                 _ = command.ContinueWith(t =>
                 {
                     if (t.IsFaulted)
-                    {
-                        started.TrySetException(t.Exception!.GetBaseException());
-                        life.Cancel();
-                    }
+                        Fail(t.Exception!.GetBaseException().Message);
+                    else if (t.IsCanceled && Volatile.Read(ref failureMessage) == null)
+                        Fail("The phone scrcpy startup command was canceled");
                 }, TaskScheduler.Default);
             }
         }
         catch (Exception e)
         {
-            started.TrySetException(e);
-            host.PublishLocalState(Parent.DeviceId, "scrcpy", Wire.Object(("state", ct.IsCancellationRequested ? "stopped" : "failed"), ("error", ct.IsCancellationRequested ? "" : e.Message)));
+            var reason = Volatile.Read(ref failureMessage);
+            var report = !string.IsNullOrEmpty(reason)
+                ? new IOException(reason)
+                : e is OperationCanceledException && ct.IsCancellationRequested
+                    ? new IOException("scrcpy session was stopped before streaming started")
+                    : e;
+            started.TrySetException(report);
+            host.Report("scrcpy failed: " + report.Message);
+            host.PublishLocalState(Parent.DeviceId, "scrcpy", Wire.Object(("state", string.IsNullOrEmpty(reason) && ct.IsCancellationRequested ? "stopped" : "failed"), ("error", report.Message)));
         }
         finally
         {
