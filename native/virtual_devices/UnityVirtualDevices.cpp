@@ -43,9 +43,10 @@ struct CameraShmHeader
     uint32_t height;
     uint32_t stride;
     uint32_t active;
+    uint32_t padding;
     uint64_t sequence;
     int64_t timestamp_ms;
-    uint8_t reserved[32];
+    uint8_t reserved[24];
 };
 
 struct MicShmHeader
@@ -59,6 +60,14 @@ struct MicShmHeader
     uint8_t reserved[40];
 };
 #pragma pack(pop)
+
+static_assert(sizeof(CameraShmHeader) == 64, "CameraShmHeader must be 64 bytes");
+static_assert(offsetof(CameraShmHeader, active) == 16, "CameraShmHeader::active must be at offset 16");
+static_assert(offsetof(CameraShmHeader, sequence) == 24, "CameraShmHeader::sequence must be at offset 24");
+static_assert(offsetof(CameraShmHeader, timestamp_ms) == 32, "CameraShmHeader::timestamp_ms must be at offset 32");
+static_assert(sizeof(MicShmHeader) == 64, "MicShmHeader must be 64 bytes");
+static_assert(offsetof(MicShmHeader, active) == 12, "MicShmHeader::active must be at offset 12");
+static_assert(offsetof(MicShmHeader, write_seq) == 16, "MicShmHeader::write_seq must be at offset 16");
 
 static HMODULE g_hModule = nullptr;
 static std::atomic<long> g_dllRefCount{ 0 };
@@ -252,6 +261,14 @@ public:
         else m_allocator->Decommit();
     }
 
+    bool IsTopDown()
+    {
+        std::lock_guard<std::mutex> guard(m_lock);
+        if (m_kind != CaptureKind::Camera || !m_hasMt || m_mt.formattype != FORMAT_VideoInfo || !m_mt.pbFormat) return false;
+        auto* vih = reinterpret_cast<const VIDEOINFOHEADER*>(m_mt.pbFormat);
+        return vih->bmiHeader.biHeight < 0;
+    }
+
     HRESULT STDMETHODCALLTYPE Connect(IPin* pReceivePin, const AM_MEDIA_TYPE* pmt) override
     {
         if (!pReceivePin) return E_POINTER;
@@ -259,7 +276,21 @@ public:
         if (m_connected) return VFW_E_ALREADY_CONNECTED;
         if (pmt && QueryAccept(pmt) != S_OK) return VFW_E_TYPE_NOT_ACCEPTED;
 
-        AM_MEDIA_TYPE offer = CreateCaptureMediaType(m_kind);
+        AM_MEDIA_TYPE offer{};
+        if (pmt)
+        {
+            HRESULT cpHr = CopyMediaType(offer, *pmt);
+            if (FAILED(cpHr)) return cpHr;
+        }
+        else if (m_hasMt)
+        {
+            HRESULT cpHr = CopyMediaType(offer, m_mt);
+            if (FAILED(cpHr)) return cpHr;
+        }
+        else
+        {
+            offer = CreateCaptureMediaType(m_kind);
+        }
         HRESULT hr = pReceivePin->ReceiveConnection(this, &offer);
         if (FAILED(hr)) { FreeMediaTypeFields(offer); return hr; }
 
@@ -376,14 +407,32 @@ public:
     HRESULT STDMETHODCALLTYPE SetFormat(AM_MEDIA_TYPE* pmt) override
     {
         if (!pmt) return E_POINTER;
-        return QueryAccept(pmt) == S_OK ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
+        if (QueryAccept(pmt) != S_OK) return VFW_E_TYPE_NOT_ACCEPTED;
+        std::lock_guard<std::mutex> guard(m_lock);
+        if (m_connected) return VFW_E_WRONG_STATE;
+        AM_MEDIA_TYPE copy{};
+        HRESULT hr = CopyMediaType(copy, *pmt);
+        if (FAILED(hr)) return hr;
+        if (m_hasMt) FreeMediaTypeFields(m_mt);
+        m_mt = copy;
+        m_hasMt = true;
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetFormat(AM_MEDIA_TYPE** ppmt) override
     {
         if (!ppmt) return E_POINTER;
+        std::lock_guard<std::mutex> guard(m_lock);
         auto* mt = static_cast<AM_MEDIA_TYPE*>(CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE)));
         if (!mt) return E_OUTOFMEMORY;
-        *mt = CreateCaptureMediaType(m_kind);
+        if (m_hasMt)
+        {
+            HRESULT hr = CopyMediaType(*mt, m_mt);
+            if (FAILED(hr)) { CoTaskMemFree(mt); return hr; }
+        }
+        else
+        {
+            *mt = CreateCaptureMediaType(m_kind);
+        }
         *ppmt = mt;
         return S_OK;
     }
@@ -398,8 +447,10 @@ public:
     {
         if (iIndex != 0) return S_FALSE;
         if (!ppmt || !pSCC) return E_POINTER;
-        auto hr = GetFormat(ppmt);
-        if (FAILED(hr)) return hr;
+        auto* mt = static_cast<AM_MEDIA_TYPE*>(CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE)));
+        if (!mt) return E_OUTOFMEMORY;
+        *mt = CreateCaptureMediaType(m_kind);
+        *ppmt = mt;
         if (m_kind == CaptureKind::Camera)
         {
             auto* caps = reinterpret_cast<VIDEO_STREAM_CONFIG_CAPS*>(pSCC);
@@ -408,9 +459,13 @@ public:
             caps->VideoStandard = AnalogVideo_None;
             caps->InputSize = { static_cast<LONG>(CAM_WIDTH), static_cast<LONG>(CAM_HEIGHT) };
             caps->MinCroppingSize = caps->MaxCroppingSize = caps->InputSize;
+            caps->CropGranularityX = 1;
+            caps->CropGranularityY = 1;
             caps->MinOutputSize = caps->MaxOutputSize = caps->InputSize;
+            caps->OutputGranularityX = 1;
+            caps->OutputGranularityY = 1;
             caps->MinFrameInterval = caps->MaxFrameInterval = 333333;
-            caps->MinBitsPerSecond = caps->MaxBitsPerSecond = CAM_BYTES * 8 * 30;
+            caps->MinBitsPerSecond = caps->MaxBitsPerSecond = static_cast<LONG>(CAM_BYTES * 8 * 30);
         }
         else
         {
@@ -418,8 +473,11 @@ public:
             ZeroMemory(caps, sizeof(*caps));
             caps->guid = FORMAT_WaveFormatEx;
             caps->MinimumChannels = caps->MaximumChannels = MIC_CHANNELS;
+            caps->ChannelsGranularity = 1;
             caps->MinimumSampleFrequency = caps->MaximumSampleFrequency = MIC_RATE;
+            caps->SampleFrequencyGranularity = 1;
             caps->MinimumBitsPerSample = caps->MaximumBitsPerSample = MIC_BITS;
+            caps->BitsPerSampleGranularity = 1;
         }
         return S_OK;
     }
@@ -556,8 +614,8 @@ public:
     HRESULT STDMETHODCALLTYPE Stop() override
     {
         m_running.store(false, std::memory_order_release);
-        if (m_worker.joinable()) m_worker.join();
         m_pin.CommitAllocator(false);
+        if (m_worker.joinable()) m_worker.join();
         std::lock_guard<std::mutex> guard(m_lock);
         m_state = State_Stopped;
         return S_OK;
@@ -655,8 +713,9 @@ private:
         uint8_t* view = nullptr;
         uint64_t readSeq = 0;
         REFERENCE_TIME pts = 0;
-        const auto period = m_kind == CaptureKind::Camera ? std::chrono::microseconds(33333) : std::chrono::milliseconds(10);
+        const auto period = m_kind == CaptureKind::Camera ? std::chrono::microseconds(33333) : std::chrono::microseconds(10000);
         auto nextTick = std::chrono::steady_clock::now();
+        HANDLE hiResTimer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 
         while (m_running.load(std::memory_order_acquire))
         {
@@ -665,6 +724,7 @@ private:
             if (!m_pin.IsConnected(&inputPin, &allocator))
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                nextTick = std::chrono::steady_clock::now();
                 continue;
             }
 
@@ -687,7 +747,7 @@ private:
                 {
                     if (m_kind == CaptureKind::Camera && maxLen >= static_cast<long>(CAM_BYTES))
                     {
-                        FillCameraBuffer(view, dst);
+                        FillCameraBuffer(view, dst, m_pin.IsTopDown());
                         sample->SetActualDataLength(static_cast<long>(CAM_BYTES));
                         sample->SetSyncPoint(TRUE);
                         REFERENCE_TIME end = pts + 333333;
@@ -712,22 +772,50 @@ private:
             allocator->Release();
             nextTick += period;
             auto now = std::chrono::steady_clock::now();
-            if (nextTick > now) std::this_thread::sleep_until(nextTick);
-            else nextTick = now;
+            if (nextTick > now)
+            {
+                auto waitNs = std::chrono::duration_cast<std::chrono::nanoseconds>(nextTick - now).count();
+                if (hiResTimer && waitNs >= 100)
+                {
+                    LARGE_INTEGER due{};
+                    due.QuadPart = -(waitNs / 100);
+                    if (SetWaitableTimer(hiResTimer, &due, 0, nullptr, nullptr, FALSE))
+                        WaitForSingleObject(hiResTimer, INFINITE);
+                }
+                else
+                {
+                    std::this_thread::sleep_until(nextTick);
+                }
+            }
+            else if (now - nextTick > std::chrono::milliseconds(100))
+            {
+                nextTick = now;
+            }
         }
 
+        if (hiResTimer) CloseHandle(hiResTimer);
         if (view) UnmapViewOfFile(view);
         if (mapHandle) CloseHandle(mapHandle);
     }
 
-    static void FillCameraBuffer(const uint8_t* view, BYTE* dst)
+    static void FillCameraBuffer(const uint8_t* view, BYTE* dst, bool topDown)
     {
         if (view)
         {
             const auto* hdr = reinterpret_cast<const CameraShmHeader*>(view);
             if (hdr->magic == CAM_MAGIC && hdr->width == CAM_WIDTH && hdr->height == CAM_HEIGHT && hdr->active != 0)
             {
-                std::memcpy(dst, view + 64, CAM_BYTES);
+                if (!topDown)
+                {
+                    std::memcpy(dst, view + 64, CAM_BYTES);
+                }
+                else
+                {
+                    for (uint32_t row = 0; row < CAM_HEIGHT; row++)
+                    {
+                        std::memcpy(dst + size_t(row) * CAM_STRIDE, view + 64 + size_t(CAM_HEIGHT - 1 - row) * CAM_STRIDE, CAM_STRIDE);
+                    }
+                }
                 return;
             }
         }
@@ -839,7 +927,7 @@ static HRESULT SetRegKeyValue(HKEY root, const std::wstring& subkey, const wchar
     return HRESULT_FROM_WIN32(rc);
 }
 
-static HRESULT RegisterOneDevice(HKEY hkcuClasses, REFCLSID clsid, REFCLSID category, const wchar_t* friendlyName, REFGUID majorType, REFGUID subType, const wchar_t* dllPath)
+static HRESULT RegisterOneDevice(HKEY hkcuClasses, IFilterMapper2* mapper, REFCLSID clsid, REFCLSID category, const wchar_t* friendlyName, REFGUID majorType, REFGUID subType, const wchar_t* dllPath)
 {
     auto clsidStr = GuidToString(clsid);
     auto base = L"CLSID\\" + clsidStr;
@@ -848,10 +936,6 @@ static HRESULT RegisterOneDevice(HKEY hkcuClasses, REFCLSID clsid, REFCLSID cate
     hr = SetRegKeyValue(hkcuClasses, base + L"\\InprocServer32", nullptr, dllPath);
     if (FAILED(hr)) return hr;
     hr = SetRegKeyValue(hkcuClasses, base + L"\\InprocServer32", L"ThreadingModel", L"Both");
-    if (FAILED(hr)) return hr;
-
-    IFilterMapper2* mapper = nullptr;
-    hr = CoCreateInstance(CLSID_FilterMapper2, nullptr, CLSCTX_INPROC_SERVER, IID_IFilterMapper2, reinterpret_cast<void**>(&mapper));
     if (FAILED(hr)) return hr;
 
     REGPINTYPES pinTypes = { &majorType, &subType };
@@ -872,18 +956,14 @@ static HRESULT RegisterOneDevice(HKEY hkcuClasses, REFCLSID clsid, REFCLSID cate
     rf2.cPins = 1;
     rf2.rgPins = &pins;
 
-    hr = mapper->RegisterFilter(clsid, friendlyName, nullptr, &category, friendlyName, &rf2);
-    mapper->Release();
-    return hr;
+    return mapper->RegisterFilter(clsid, friendlyName, nullptr, &category, friendlyName, &rf2);
 }
 
-static HRESULT UnregisterOneDevice(HKEY hkcuClasses, REFCLSID clsid, REFCLSID category)
+static HRESULT UnregisterOneDevice(HKEY hkcuClasses, IFilterMapper2* mapper, REFCLSID clsid, REFCLSID category)
 {
-    IFilterMapper2* mapper = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_FilterMapper2, nullptr, CLSCTX_INPROC_SERVER, IID_IFilterMapper2, reinterpret_cast<void**>(&mapper))))
+    if (mapper)
     {
         mapper->UnregisterFilter(&category, nullptr, clsid);
-        mapper->Release();
     }
     auto base = L"CLSID\\" + GuidToString(clsid);
     RegDeleteTreeW(hkcuClasses, base.c_str());
@@ -928,12 +1008,22 @@ STDAPI DllRegisterServer()
     if (rc != ERROR_SUCCESS) return HRESULT_FROM_WIN32(rc);
 
     bool needUninit = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    IFilterMapper2* mapper = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FilterMapper2, nullptr, CLSCTX_INPROC_SERVER, IID_IFilterMapper2, reinterpret_cast<void**>(&mapper));
+    if (FAILED(hr))
+    {
+        if (needUninit) CoUninitialize();
+        RegCloseKey(hkcuClasses);
+        return hr;
+    }
+
     RegOverridePredefKey(HKEY_CLASSES_ROOT, hkcuClasses);
 
-    HRESULT hrCam = RegisterOneDevice(hkcuClasses, CLSID_UnityPhoneCamera, CLSID_VideoInputDeviceCategory, L"Unity Phone Camera", MEDIATYPE_Video, MEDIASUBTYPE_RGB24, dllPath);
-    HRESULT hrMic = RegisterOneDevice(hkcuClasses, CLSID_UnityPhoneMic, CLSID_AudioInputDeviceCategory, L"Unity Phone Microphone", MEDIATYPE_Audio, MEDIASUBTYPE_PCM, dllPath);
+    HRESULT hrCam = RegisterOneDevice(hkcuClasses, mapper, CLSID_UnityPhoneCamera, CLSID_VideoInputDeviceCategory, L"Unity Phone Camera", MEDIATYPE_Video, MEDIASUBTYPE_RGB24, dllPath);
+    HRESULT hrMic = RegisterOneDevice(hkcuClasses, mapper, CLSID_UnityPhoneMic, CLSID_AudioInputDeviceCategory, L"Unity Phone Microphone", MEDIATYPE_Audio, MEDIASUBTYPE_PCM, dllPath);
 
     RegOverridePredefKey(HKEY_CLASSES_ROOT, nullptr);
+    mapper->Release();
     if (needUninit) CoUninitialize();
     RegCloseKey(hkcuClasses);
     return FAILED(hrCam) ? hrCam : hrMic;
@@ -946,12 +1036,16 @@ STDAPI DllUnregisterServer()
     if (rc != ERROR_SUCCESS) return S_OK;
 
     bool needUninit = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    IFilterMapper2* mapper = nullptr;
+    CoCreateInstance(CLSID_FilterMapper2, nullptr, CLSCTX_INPROC_SERVER, IID_IFilterMapper2, reinterpret_cast<void**>(&mapper));
+
     RegOverridePredefKey(HKEY_CLASSES_ROOT, hkcuClasses);
 
-    UnregisterOneDevice(hkcuClasses, CLSID_UnityPhoneCamera, CLSID_VideoInputDeviceCategory);
-    UnregisterOneDevice(hkcuClasses, CLSID_UnityPhoneMic, CLSID_AudioInputDeviceCategory);
+    UnregisterOneDevice(hkcuClasses, mapper, CLSID_UnityPhoneCamera, CLSID_VideoInputDeviceCategory);
+    UnregisterOneDevice(hkcuClasses, mapper, CLSID_UnityPhoneMic, CLSID_AudioInputDeviceCategory);
 
     RegOverridePredefKey(HKEY_CLASSES_ROOT, nullptr);
+    if (mapper) mapper->Release();
     if (needUninit) CoUninitialize();
     RegCloseKey(hkcuClasses);
     return S_OK;

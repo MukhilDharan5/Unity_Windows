@@ -13,6 +13,15 @@ public sealed class PhoneAuthService : IDisposable
     public const string VerifyPrefix = "unity-pam-v1";
 
     public sealed record Enrollment(string DeviceId, string CredentialId, string PublicKeySpkiBase64, long EnrolledAtMs);
+    public sealed record ChallengeAuthResult(
+        bool Approved,
+        bool BiometricVerified,
+        bool DeviceUnavailable,
+        string DeviceId,
+        string CredentialId,
+        string TlsFingerprint,
+        string SignatureBase64,
+        string Error);
 
     private readonly UnityHost host;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonObject>> pending = [];
@@ -101,6 +110,79 @@ public sealed class PhoneAuthService : IDisposable
             key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(enrollment.PublicKeySpkiBase64), out _);
             Wire.Require(VerifyAcrossIdentities(key, VerifyPrefix, deviceId, enrollment.CredentialId, nonce, sigBase64), "Phone ECDSA P-256 signature verification failed");
             return Wire.Object(("verified", true), ("device_id", deviceId), ("credential_id", enrollment.CredentialId));
+        }
+        finally
+        {
+            pending.TryRemove(requestId, out _);
+        }
+    }
+
+    public async Task<ChallengeAuthResult> RequestExternalChallengeAsync(
+        string deviceId,
+        string requestId,
+        string derivedNonce,
+        string reason,
+        bool requireBiometric,
+        string accountName,
+        string machineId,
+        uint sessionId,
+        CancellationToken ct = default)
+    {
+        var enrollment = GetEnrollment(deviceId);
+        if (enrollment == null)
+        {
+            return new ChallengeAuthResult(false, false, true, deviceId, "", "", "", "Phone biometric authentication is not enrolled");
+        }
+        DeviceSession session;
+        try
+        {
+            session = host.Select(deviceId, "authentication");
+        }
+        catch (Exception ex)
+        {
+            return new ChallengeAuthResult(false, false, true, deviceId, enrollment.CredentialId, "", "", ex.Message);
+        }
+
+        var tcs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (pending.Count >= 16 || !pending.TryAdd(requestId, tcs))
+        {
+            return new ChallengeAuthResult(false, false, true, deviceId, enrollment.CredentialId, "", "", "Too many pending authentication requests");
+        }
+        try
+        {
+            var pin = host.Store.Fingerprint;
+            await session.SendAsync(Wire.Object(
+                ("type", "auth_request"),
+                ("version", 1),
+                ("id", requestId),
+                ("credential_id", enrollment.CredentialId),
+                ("nonce", derivedNonce),
+                ("reason", reason),
+                ("host_name", Environment.MachineName),
+                ("tls_fingerprint", pin),
+                ("account", accountName),
+                ("machine_id", machineId),
+                ("session_id", (long)sessionId),
+                ("require_biometric", requireBiometric)), ct);
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, session.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            var response = await tcs.Task.WaitAsync(timeout.Token);
+
+            var approved = response.Bool("approved");
+            var bio = response.Bool("biometric_verified") || response.Bool("biometric");
+            var credId = response.Str("credential_id", enrollment.CredentialId);
+            var sig = response.Str("signature");
+            var err = response.Str("error");
+            return new ChallengeAuthResult(approved, bio, false, deviceId, credId, pin, sig, err);
+        }
+        catch (OperationCanceledException)
+        {
+            return new ChallengeAuthResult(false, false, true, deviceId, enrollment.CredentialId, "", "", "Device disconnected or request cancelled");
+        }
+        catch (Exception ex)
+        {
+            return new ChallengeAuthResult(false, false, true, deviceId, enrollment.CredentialId, "", "", ex.Message);
         }
         finally
         {

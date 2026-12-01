@@ -344,9 +344,10 @@ public sealed class PhoneInputService : IDisposable
             {
                 cameraView.WriteArray(64, dst, 0, dst.Length);
                 cameraSeq++;
-                cameraView.Write(12, 1u); // active = 1
-                cameraView.Write(16, cameraSeq);
-                cameraView.Write(24, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                cameraView.Write(12, (uint)(CameraWidth * 3)); // stride
+                cameraView.Write(16, 1u); // active = 1
+                cameraView.Write(24, cameraSeq);
+                cameraView.Write(32, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             }
         }
         finally { scaled.UnlockBits(bits); }

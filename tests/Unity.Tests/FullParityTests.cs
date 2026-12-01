@@ -170,7 +170,12 @@ internal static partial class Program
         using (var camMmf = MemoryMappedFile.OpenExisting("Local\\UnityVirtualCameraV1"))
         using (var camAcc = camMmf.CreateViewAccessor(0, 64))
         {
-            Check(camAcc.ReadUInt32(0) == 0x55564331u && camAcc.ReadUInt32(12) == 1u && camAcc.ReadInt64(16) >= 1,
+            Check(camAcc.ReadUInt32(0) == 0x55564331u &&
+                  camAcc.ReadUInt32(4) == (uint)PhoneInputService.CameraWidth &&
+                  camAcc.ReadUInt32(8) == (uint)PhoneInputService.CameraHeight &&
+                  camAcc.ReadUInt32(12) == (uint)(PhoneInputService.CameraWidth * 3) &&
+                  camAcc.ReadUInt32(16) == 1u &&
+                  camAcc.ReadUInt64(24) >= 1,
                 "PhoneInputService writes verified RGB24 frames into Local\\UnityVirtualCameraV1");
         }
         platform.PhoneInputs.WriteMicFrame(new byte[960]);

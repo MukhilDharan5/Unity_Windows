@@ -21,6 +21,12 @@ internal static class DesktopValidation
         try
         {
             Check(App.Demo, "UI validation uses disconnected sample data");
+            Check(Ui.AccentForeground(Colors.White) == Colors.Black && Ui.AccentForeground(Colors.Black) == Colors.White, "Accent text contrasts with light and dark system colors");
+            if (!SystemParameters.HighContrast)
+            {
+                var accent = Ui.SystemColors.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+                Check(Ui.Color("UnityAccent") == Color.FromRgb(accent.R, accent.G, accent.B), "Accent follows the Windows system color");
+            }
             await CheckPhotoWindowAsync(window);
             CheckPhotoDrag();
             foreach (var theme in new[] { Appearance.Light, Appearance.Dark })
@@ -34,7 +40,15 @@ internal static class DesktopValidation
                         Call(window, "Navigate", page); await Settle(); window.UpdateLayout();
                         if (page == "Overview") CheckCaption(window);
                         Check(window.Content is FrameworkElement { ActualWidth: > 0, ActualHeight: > 0 }, $"Unity {page} renders at {size.Item1}×{size.Item2} in {theme}");
-                        if (size.Item1 == 1180 && page is "Overview" or "Settings") Capture(window, Path.Combine(output, $"unity-{page.ToLowerInvariant()}-{theme.ToString().ToLowerInvariant()}.png"));
+                        if (size.Item1 == 480 && page == "Apps")
+                        {
+                            var picker = Field<ComboBox>(window, "compactDevices");
+                            Check(picker.IsVisible && picker.SelectedIndex == Field<ComboBox>(window, "devices").SelectedIndex, $"Compact phone selector remains available in {theme}");
+                            var stop = Descendants((DependencyObject)window.Content).OfType<Button>().Single(b => Equals(b.Content, "Stop all app windows"));
+                            var origin = stop.TranslatePoint(new Point(), (UIElement)window.Content);
+                            Check(origin.X >= 0 && origin.X + stop.ActualWidth <= ((FrameworkElement)window.Content).ActualWidth + 1, $"Compact app actions fit the window in {theme}");
+                        }
+                        if (size.Item1 is 1180 or 480) Capture(window, Path.Combine(output, $"unity-{page.ToLowerInvariant().Replace(' ', '-')}-{(size.Item1 == 480 ? "compact-" : "")}{theme.ToString().ToLowerInvariant()}.png"));
                     }
                 }
             }

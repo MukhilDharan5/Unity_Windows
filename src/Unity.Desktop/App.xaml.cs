@@ -28,6 +28,7 @@ public partial class App : Application
         Ui.ApplyColors();
         DispatcherUnhandledException += (_, error) => { WriteLog(error.Exception.ToString()); };
         SystemEvents.UserPreferenceChanged += PreferencesChanged;
+        Ui.SystemColors.ColorValuesChanged += AccentColorsChanged;
         var name = "Local\\UnityWindows-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(StateRoot)))[..16];
         singleton = new Mutex(true, name, out var first);
         activation = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-activate");
@@ -54,9 +55,10 @@ public partial class App : Application
         catch (Exception ex) { WriteLog(ex.ToString()); MessageBox.Show(ex.Message, "Unity could not start"); Shutdown(1); }
     }
     private void PreferencesChanged(object sender, UserPreferenceChangedEventArgs e) => Dispatcher.BeginInvoke(() => { Ui.HighContrast = SystemParameters.HighContrast; Ui.ApplyColors(); });
+    private void AccentColorsChanged(Windows.UI.ViewManagement.UISettings sender, object args) => Dispatcher.BeginInvoke(Ui.ApplyColors);
     protected override void OnExit(ExitEventArgs e)
     {
-        SystemEvents.UserPreferenceChanged -= PreferencesChanged; activationWait?.Unregister(null); activation?.Dispose(); singleton?.Dispose();
+        SystemEvents.UserPreferenceChanged -= PreferencesChanged; Ui.SystemColors.ColorValuesChanged -= AccentColorsChanged; activationWait?.Unregister(null); activation?.Dispose(); singleton?.Dispose();
         if (companionActivation != null) _ = companionActivation.DisposeAsync(); base.OnExit(e);
     }
 }

@@ -35,7 +35,7 @@ public sealed partial class MainWindow
 
         var keepOff = new ToggleSwitch { IsOn = appsScreenOff, IsEnabled = !demo, OnContent = "", OffContent = "" };
         keepOff.Toggled += (_, _) => appsScreenOff = keepOff.IsOn;
-        Ui.AddRow(workspace, Ui.Row("Turn phone screen off while running", "Saves battery and keeps apps private on your phone desk.", keepOff));
+        Ui.AddRow(workspace, Ui.Row("Turn phone screen off while running", "Save battery and keep your phone screen private.", keepOff));
 
         var resizable = new ToggleSwitch { IsOn = appsResizable, IsEnabled = !demo, OnContent = "", OffContent = "" };
         resizable.Toggled += (_, _) => appsResizable = resizable.IsOn;
@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         Ui.AddRow(workspace, Ui.Row("Launch apps into Samsung DeX when available", "Prefer Samsung DeX desktop mode over standard Android desktop.", dexDefault));
 
         var catalogBar = Ui.Group(page, "Phone applications");
-        var search = Ui.Entry("Filter installed apps by name or package", 280);
+        var search = Ui.Entry("Search phone apps");
         search.Text = appsFilter;
         search.TextChanged += (_, _) => { appsFilter = search.Text; RenderAppsGrid(); };
         var refreshBtn = Ui.Button("Refresh apps", () => _ = RunAsync(LoadPhoneAppsAsync), true);

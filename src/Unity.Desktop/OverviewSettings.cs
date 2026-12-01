@@ -10,7 +10,9 @@ public sealed partial class MainWindow
     private void BuildOverview()
     {
         PageHeading("Overview");
-        var heading = Ui.Text(Selected?.Name ?? "Your phone, at a glance", 14, dim: true); labels["device"] = heading; page.Children.Add(heading);
+        var intro = Ui.Stack(5);
+        intro.Children.Add(Ui.Text("Your phone, at a glance", 24, true));
+        var heading = Ui.Text(Selected?.Name ?? "Connect a device to get started", 14, dim: true); labels["device"] = heading; intro.Children.Add(heading); page.Children.Add(intro);
         var metrics = new Controls.AdaptiveGrid { MinimumColumnWidth = 190, Gap = 14, MaximumColumns = 3 };
         foreach (var (key, name, glyph) in new[] { ("connection", "Connection", "\uE701"), ("battery", "Battery", "\uE83F"), ("network", "Network", "\uE774") })
         {
@@ -64,7 +66,7 @@ public sealed partial class MainWindow
     {
         if (!labels.ContainsKey("connection")) return;
         var connected = Selected?.Links.Length > 0;
-        labels["device"].Text = Selected?.Name ?? "Your phone, at a glance";
+        labels["device"].Text = Selected?.Name ?? "Connect a device to get started";
         labels["connection"].Text = connected ? "Connected" : "Not connected";
         labels["connectionHint"].Text = Selected == null ? "Pair a phone in Settings" : !connected ? "Waiting for your phone" : Selected.Links.Length == 2 ? "Bluetooth + Wi-Fi / LAN" : Selected.Links[0] == "bluetooth" ? "Bluetooth" : "Wi-Fi / LAN";
         var battery = State["battery"];
@@ -89,7 +91,7 @@ public sealed partial class MainWindow
         theme.SelectionChanged += (_, _) => { Ui.Palette = (ElementTheme)theme.SelectedIndex; ApplyPalette(); File.WriteAllText(Path.Combine(host.Store.Root, "appearance.txt"), theme.SelectedIndex.ToString()); };
         Ui.AddRow(appearance, Ui.Row("Appearance", "Follow Windows, or choose a light or dark appearance.", theme));
 
-        var alertsGroup = Ui.Group(page, "Notifications, Continuity & Network recovery");
+        var alertsGroup = Ui.Group(page, "Notifications and continuity");
         var autoCopyOtp = new ToggleSwitch { IsOn = host.Store.AutoCopyVerificationCodes, IsEnabled = !demo, OnContent = "", OffContent = "" };
         autoCopyOtp.Toggled += (_, _) => _ = RunAsync(() => { host.Store.SetAutoCopyVerificationCodes(autoCopyOtp.IsOn); return Task.CompletedTask; });
         Ui.AddRow(alertsGroup, Ui.Row("Auto-copy verification codes (OTP)", "Automatically detect one-time passcodes in incoming phone notifications and copy them locally without echoing back.", autoCopyOtp));

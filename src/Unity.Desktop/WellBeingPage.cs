@@ -10,9 +10,9 @@ public sealed partial class MainWindow
 
     private void BuildWellBeing()
     {
-        PageHeading("WellBeing", "View combined Windows + Phone screen time (deduplicated for overlapping usage) and Unity Health records.");
+        PageHeading("WellBeing", "See your screen time across devices and review Unity Health records.");
 
-        var wbGroup = Ui.Group(page, "Combined Digital Wellbeing", "Unity tracks active Windows intervals locally and subtracts overlapping time when you use both devices simultaneously.");
+        var wbGroup = Ui.Group(page, "Combined screen time", "Time spent using both devices at once is counted only once.");
         var wbActions = Ui.Stack(8, true);
         wbActions.Children.Add(ActionButton("Refresh phone", "wellbeing", "read", () => new JsonObject(), accent: true));
         var pushBtn = Ui.Button("Sync summary to phone", () => _ = RunAsync(async () =>

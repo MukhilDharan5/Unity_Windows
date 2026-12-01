@@ -18,6 +18,7 @@ public sealed partial class MainWindow : ModernWindow
     private readonly Grid root = new();
     private readonly ListView navigation = new() { SelectionMode = SelectionMode.Single, Background = null, Margin = new(12, 14, 12, 8) };
     private readonly ComboBox devices = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new(16, 8, 16, 0) };
+    private readonly ComboBox compactDevices = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new(16, 10, 16, 0) };
     private readonly TextBlock pageTitle = Ui.Text("Overview", 20, true);
     private readonly InfoBar notice = new() { IsClosable = true, CornerRadius = new(Ui.CardRadius), Margin = new(20, 8, 20, 0) };
     private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -75,14 +76,14 @@ public sealed partial class MainWindow : ModernWindow
         var themeFile = Path.Combine(store.Root, "appearance.txt");
         if (File.Exists(themeFile) && int.TryParse(File.ReadAllText(themeFile), out var theme) && theme is >= 0 and <= 2) Ui.Palette = (Appearance)theme;
         Title = demo ? "Unity · Preview" : "Unity"; Width = 1180; Height = 820; MinWidth = 480; MinHeight = 480;
-        root.RowDefinitions.Add(new() { Height = new(48) }); root.RowDefinitions.Add(new());
+        root.RowDefinitions.Add(new() { Height = new(56) }); root.RowDefinitions.Add(new());
         root.ColumnDefinitions.Add(new() { Width = new(SidebarWidth) }); root.ColumnDefinitions.Add(new());
         navigationSurface = new Border { Background = Ui.Brush("UnitySidebar") }; Grid.SetRowSpan(navigationSurface, 2); root.Children.Add(navigationSurface);
         contentSurface = new Border { Background = Ui.Brush("UnityBackground") }; Grid.SetColumn(contentSurface, 1); Grid.SetRowSpan(contentSurface, 2); root.Children.Add(contentSurface);
         var header = new Grid();
         header.ColumnDefinitions.Add(new() { Width = new(SidebarWidth) }); header.ColumnDefinitions.Add(new());
-        var brand = Ui.Text("Unity", 15, true); brand.Margin = new(24, 0, 0, 0); header.Children.Add(brand);
-        pageTitle.FontSize = 15; pageTitle.Margin = new(28, 0, 0, 0); Grid.SetColumn(pageTitle, 1); header.Children.Add(pageTitle);
+        var brand = Ui.Text("Unity", 18, true); brand.Margin = new(24, 0, 0, 0); header.Children.Add(brand);
+        pageTitle.FontSize = 17; pageTitle.Margin = new(28, 0, 0, 0); Grid.SetColumn(pageTitle, 1); header.Children.Add(pageTitle);
         Grid.SetColumnSpan(header, 2); root.Children.Add(header);
         var sidebar = new Grid(); sidebar.RowDefinitions.Add(new() { Height = GridLength.Auto }); sidebar.RowDefinitions.Add(new()); sidebar.RowDefinitions.Add(new() { Height = GridLength.Auto });
         sidebar.Children.Add(devices); Grid.SetRow(navigation, 1); sidebar.Children.Add(navigation);
@@ -93,11 +94,12 @@ public sealed partial class MainWindow : ModernWindow
             var row = Ui.Stack(14, true); row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16, Width = 20 }); row.Children.Add(Ui.Text(title, 14));
             navigation.Items.Add(new ListViewItem { Content = row, Tag = title });
         }
-        var footer = Ui.Text(demo ? "Preview · sample data" : "Connected through Unity", 11, dim: true);
+        var footer = Ui.Text(demo ? "Preview · sample data" : "Your devices, together", 12, dim: true);
         footer.Margin = new(18);
         Grid.SetRow(footer, 2); sidebar.Children.Add(footer); Grid.SetRow(sidebar, 1); root.Children.Add(sidebar);
-        var main = new Grid(); main.RowDefinitions.Add(new() { Height = GridLength.Auto }); main.RowDefinitions.Add(new());
-        main.Children.Add(notice); Grid.SetRow(scroll, 1); main.Children.Add(scroll); Grid.SetColumn(main, 1); Grid.SetRow(main, 1); root.Children.Add(main);
+        var main = new Grid(); main.RowDefinitions.Add(new() { Height = GridLength.Auto }); main.RowDefinitions.Add(new() { Height = GridLength.Auto }); main.RowDefinitions.Add(new());
+        AutomationProperties.SetName(compactDevices, "Selected phone"); main.Children.Add(compactDevices);
+        Grid.SetRow(notice, 1); main.Children.Add(notice); Grid.SetRow(scroll, 2); main.Children.Add(scroll); Grid.SetColumn(main, 1); Grid.SetRow(main, 1); root.Children.Add(main);
         page.Margin = new(28, 20, 28, 32); page.MaxWidth = 1104; page.HorizontalAlignment = HorizontalAlignment.Stretch; scroll.Content = page;
         Content = root; ApplyPalette();
         var section = Ui.Button("☰", () => { var menu = new ContextMenu(); foreach (var (title, _) in Pages) { var item = new MenuItem { Header = title }; item.Click += (_, _) => Navigate(title); menu.Items.Add(item); } menu.PlacementTarget = header; menu.IsOpen = true; });
@@ -108,11 +110,13 @@ public sealed partial class MainWindow : ModernWindow
             sidebar.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; navigationSurface.Visibility = sidebar.Visibility;
             header.ColumnDefinitions[0].Width = new(compact ? 58 : SidebarWidth); brand.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             section.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            compactDevices.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
             page.Margin = new(compact ? 16 : 28, 20, compact ? 16 : 28, 28);
         }
         root.SizeChanged += (_, _) => Reflow();
         navigation.SelectionChanged += (_, _) => { if (navigation.SelectedItem is ListViewItem item) Navigate((string)item.Tag); };
-        devices.SelectionChanged += (_, _) => { if (refreshingDevices) return; screenWindow?.Close(); selectedId = devices.SelectedIndex >= 0 && devices.SelectedIndex < deviceViews.Length ? deviceViews[devices.SelectedIndex].Id : null; pageCache.Clear(); BuildPage(); };
+        devices.SelectionChanged += (_, _) => { if (refreshingDevices) return; refreshingDevices = true; compactDevices.SelectedIndex = devices.SelectedIndex; refreshingDevices = false; screenWindow?.Close(); selectedId = devices.SelectedIndex >= 0 && devices.SelectedIndex < deviceViews.Length ? deviceViews[devices.SelectedIndex].Id : null; pageCache.Clear(); BuildPage(); };
+        compactDevices.SelectionChanged += (_, _) => { if (!refreshingDevices) devices.SelectedIndex = compactDevices.SelectedIndex; };
         host.Changed += QueueRefresh; host.Log += App.WriteLog; host.Received += OnReceived;
         services.ScreenFrame += (id, bytes) => { if (id != screenDeviceId) return; nextScreen = bytes; DispatcherQueue.TryEnqueue(RenderScreen); };
         services.ConfirmShare = ConfirmShareAsync;
@@ -150,7 +154,7 @@ public sealed partial class MainWindow : ModernWindow
             StartClipboardSync();
             try { host.Start(listeningPort); }
             catch (Exception error) { App.WriteLog("LAN startup: " + error.Message); ShowNotice("Could not start Unity", error.Message, true); }
-            localApi.Start(); services.Firefox.Start();
+            localApi.Start(); localApi.UnityKeys.Start(); services.Firefox.Start();
             _ = RunAsync(localCollection.InitializeAsync);
             App.WriteLog("WPF services initialized · " + host.Status);
         }
@@ -174,8 +178,9 @@ public sealed partial class MainWindow : ModernWindow
         var before = selectedId; selectedId = deviceViews.Any(d => d.Id == selectedId) ? selectedId : deviceViews.FirstOrDefault()?.Id;
         refreshingDevices = true;
         var signature = string.Join("|", deviceViews.Select(d => d.Id + d.Name));
-        if ((devices.Tag as string) != signature) { devices.ItemsSource = deviceViews.Select(d => d.Name).ToArray(); devices.Tag = signature; }
-        devices.PlaceholderText = "No paired devices"; devices.SelectedIndex = Array.FindIndex(deviceViews, d => d.Id == selectedId); refreshingDevices = false;
+        if ((devices.Tag as string) != signature) { var names = deviceViews.Length == 0 ? new[] { "No paired devices" } : deviceViews.Select(d => d.Name).ToArray(); devices.ItemsSource = names; compactDevices.ItemsSource = names; devices.Tag = signature; }
+        devices.IsEnabled = compactDevices.IsEnabled = deviceViews.Length > 0;
+        devices.SelectedIndex = compactDevices.SelectedIndex = deviceViews.Length == 0 ? 0 : Array.FindIndex(deviceViews, d => d.Id == selectedId); refreshingDevices = false;
         var capabilitiesChanged = oldSelection?.Capabilities.ToJsonString() != Selected?.Capabilities.ToJsonString();
         var disconnected = !demo && oldSelection?.Links.Length > 0 && (Selected?.Links.Length ?? 0) == 0;
         if (before != selectedId || capabilitiesChanged || disconnected)
@@ -197,7 +202,7 @@ public sealed partial class MainWindow : ModernWindow
     private void PageHeading(string title, string description = "")
     {
         pageTitle.Text = title;
-        if (description.Length > 0) page.Children.Add(Ui.Text(description, 14, dim: true));
+        if (title != "Overview") Ui.Heading(page, title, description);
     }
     private void BuildPage()
     {

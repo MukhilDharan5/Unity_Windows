@@ -1,14 +1,16 @@
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using Windows.UI.ViewManagement;
 
 namespace Unity.Desktop;
 
 public enum Appearance { Default, Light, Dark }
 internal static class Ui
 {
-    public const double CardRadius = 12, MediaRadius = 12, ControlRadius = 8;
+    public const double CardRadius = 14, MediaRadius = 12, ControlRadius = 8;
     private static Appearance palette;
+    internal static readonly UISettings SystemColors = new();
     public static bool HighContrast { get; set; }
     public static bool IsDark => palette == Appearance.Dark || (palette == Appearance.Default && (int?)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) == 0);
     public static Appearance Palette { get => palette; set { palette = value; ApplyColors(); } }
@@ -22,26 +24,39 @@ internal static class Ui
     }
     public static Color Color(string key)
     {
-        if (HighContrast || SystemParameters.HighContrast) return key switch { "UnityForeground" or "UnitySecondary" or "UnityStroke" or "UnityDanger" => SystemColors.WindowTextColor, "UnityAccent" or "UnitySelection" => SystemColors.HighlightColor, "UnityOnAccent" => SystemColors.HighlightTextColor, _ => SystemColors.WindowColor };
+        if (HighContrast || SystemParameters.HighContrast) return key switch { "UnityForeground" or "UnitySecondary" or "UnityStroke" or "UnityDanger" => System.Windows.SystemColors.WindowTextColor, "UnityAccent" or "UnitySelection" => System.Windows.SystemColors.HighlightColor, "UnityOnAccent" => System.Windows.SystemColors.HighlightTextColor, _ => System.Windows.SystemColors.WindowColor };
         var dark = IsDark;
+        var systemAccent = SystemColors.GetColorValue(UIColorType.Accent);
+        var accent = System.Windows.Media.Color.FromRgb(systemAccent.R, systemAccent.G, systemAccent.B);
+        if (key == "UnityAccent") return accent;
+        if (key == "UnityOnAccent") return AccentForeground(accent);
+        if (key == "UnitySelection") return Mix(dark ? ColorFromHex("#22272F") : ColorFromHex("#EDEFF3"), accent, dark ? 0.28 : 0.16);
         var value = key switch
         {
-            "UnityBackground" => dark ? "#202124" : "#FAFAFC",
-            "UnitySidebar" => dark ? "#27282C" : "#F0F1F4",
-            "UnityCard" => dark ? "#2B2C30" : "#FFFFFF",
-            "UnityInset" => dark ? "#34353A" : "#E9EBEF",
-            "UnityStroke" => dark ? "#424349" : "#DDDFE5",
-            "UnitySecondary" => dark ? "#B6B8C1" : "#646872",
-            "UnityForeground" => dark ? "#F3F3F5" : "#23252B",
-            "UnityAccent" => dark ? "#81B2FF" : "#1764C0",
-            "UnitySelection" => dark ? "#263F5F" : "#DBE9FB",
-            "UnityOnAccent" => dark ? "#15263D" : "#FFFFFF",
+            "UnityBackground" => dark ? "#1C2026" : "#F5F7FA",
+            "UnitySidebar" => dark ? "#22272F" : "#EDEFF3",
+            "UnityCard" => dark ? "#292F38" : "#FFFFFF",
+            "UnityInset" => dark ? "#353D48" : "#E9EDF2",
+            "UnityStroke" => dark ? "#414A57" : "#DCE2E9",
+            "UnitySecondary" => dark ? "#B7C0CC" : "#596575",
+            "UnityForeground" => dark ? "#F1F4F8" : "#202A36",
             "UnityOutgoing" => dark ? "#245339" : "#D6EEDD",
             "UnityDanger" => dark ? "#FC9A9A" : "#BA303B",
             "UnityDangerBackground" => dark ? "#542C32" : "#F8E2E5",
             _ => dark ? "#F3F3F5" : "#23252B"
         };
         return (Color)ColorConverter.ConvertFromString(value);
+    }
+    private static Color ColorFromHex(string value) => (Color)ColorConverter.ConvertFromString(value);
+    private static Color Mix(Color background, Color foreground, double amount) => System.Windows.Media.Color.FromRgb(
+        (byte)Math.Round(background.R + (foreground.R - background.R) * amount),
+        (byte)Math.Round(background.G + (foreground.G - background.G) * amount),
+        (byte)Math.Round(background.B + (foreground.B - background.B) * amount));
+    internal static Color AccentForeground(Color accent)
+    {
+        static double Linear(byte value) { var c = value / 255.0; return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4); }
+        var luminance = 0.2126 * Linear(accent.R) + 0.7152 * Linear(accent.G) + 0.0722 * Linear(accent.B);
+        return luminance > 0.179 ? Colors.Black : Colors.White;
     }
     public static Brush Brush(string key)
     {
@@ -113,7 +128,8 @@ internal static class Ui
                     var narrow = grid.ActualWidth < 500;
                     grid.ColumnDefinitions[1].Width = narrow ? new(0) : GridLength.Auto;
                     Grid.SetColumn(suffix, narrow ? 0 : 1); Grid.SetRow(suffix, narrow ? 1 : 0);
-                    grid.RowSpacing = narrow ? 12 : 0; grid.InvalidateMeasure(); suffix.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                    suffix.MaxWidth = Math.Max(0, grid.ActualWidth - 32);
+                    grid.RowSpacing = narrow ? 12 : 0; grid.InvalidateMeasure(); suffix.HorizontalAlignment = narrow ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
                 };
             }
         }
@@ -124,7 +140,11 @@ internal static class Ui
         var group = Stack(10); group.Children.Add(Text(title, 15, true)); if (description.Length > 0) group.Children.Add(Text(description, 13, dim: true));
         var rows = Stack(0); group.Children.Add(Card(rows)); page.Children.Add(group); return rows;
     }
-    public static void AddRow(StackPanel rows, UIElement row) => rows.Children.Add(row);
+    public static void AddRow(StackPanel rows, UIElement row)
+    {
+        if (rows.Children.Count > 0) rows.Children.Add(new Border { Height = 1, Margin = new(16, 0, 16, 0), Background = Brush("UnityStroke"), Opacity = 0.65, IsHitTestVisible = false });
+        rows.Children.Add(row);
+    }
     public static TextBox Entry(string placeholder, double width = double.NaN)
     {
         var entry = new TextBox { PlaceholderText = placeholder, Width = width, MinWidth = 100, MinHeight = 40, VerticalAlignment = VerticalAlignment.Center };

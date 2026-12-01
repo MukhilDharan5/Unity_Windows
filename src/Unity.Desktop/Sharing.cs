@@ -20,12 +20,12 @@ public sealed partial class MainWindow
     private void BuildFiles()
     {
         PageHeading("Files", "Drop files anywhere in Unity, or choose files below.");
-        var send = Ui.Group(page, "Send to device", "All file types and sizes are supported. LAN uses 48 KiB chunks and Bluetooth uses 8 KiB chunks. Files arrive in Downloads/Unity on Android.");
+        var send = Ui.Group(page, "Send to device", "Files arrive in Downloads/Unity on your phone.");
         var choose = Ui.Button("Choose files…", () => _ = RunAsync(PickFilesAsync), true);
         Ui.AddRow(send, Ui.Row("Select files", "Each transfer stays verified with SHA-256 on its authenticated connection.", choose));
         selectedFilesPanel = Ui.Stack(8); Ui.AddRow(send, new Border { Child = selectedFilesPanel, Padding = new(16) });
         var sendSelected = Ui.Button("Send selected files", () => _ = RunAsync(SendSelectedFilesAsync), true); featureButtons.Add((sendSelected, "files"));
-        Ui.AddRow(send, Ui.Row("Send selection", "Choose the destination phone in the sidebar. Failed files stay selected for an explicit retry.", sendSelected));
+        Ui.AddRow(send, Ui.Row("Send selection", "Choose a phone above. Failed files stay selected so you can retry.", sendSelected));
         RenderSelectedFiles();
         var transfers = Ui.Group(page, "Received files"); Directory.CreateDirectory(Path.Combine(host.Store.Root, "Received"));
         Ui.AddRow(transfers, Ui.Row("Unity received files", "Only complete, SHA-256 verified files are saved. Files are never opened automatically.", Ui.Button("Open folder", OpenFolder)));
@@ -100,7 +100,7 @@ public sealed partial class MainWindow
     {
         PageHeading("Photos", "Click a photo or video to view, drag to copy temporarily, or save originals into Received.");
         var refresh = Ui.Button("Refresh photos and videos", () => _ = RunAsync(() => LoadPhotosAsync(reset: true)), true);
-        featureButtons.Add((refresh, "photos")); page.Children.Add(refresh);
+        refresh.HorizontalAlignment = HorizontalAlignment.Left; featureButtons.Add((refresh, "photos")); page.Children.Add(refresh);
         livePanel = Ui.Stack(14); page.Children.Add(livePanel);
         Ui.Empty(livePanel, "\uEB9F", "Your gallery is waiting", "Connect your phone and allow photo sharing, then refresh.");
         if (Can("photos")) _ = RunAsync(() => LoadPhotosAsync(reset: true));

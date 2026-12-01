@@ -20,6 +20,7 @@ public sealed class LocalApi : IAsyncDisposable
     public Func<string, string, JsonObject, Task<JsonObject>>? SystemExecute { get; set; }
     public AppBus Bus { get; } = new();
     public PhoneAuthService Auth { get; }
+    public UnityKeysBridge UnityKeys { get; }
     public bool Enabled => enabled;
     public bool AllowControl => control;
     public bool AllowApps => apps;
@@ -30,6 +31,7 @@ public sealed class LocalApi : IAsyncDisposable
     {
         this.host = host;
         Auth = new PhoneAuthService(host);
+        UnityKeys = new UnityKeysBridge(host, Auth);
         try
         {
             var saved = JsonNode.Parse(File.ReadAllText(Path.Combine(host.Store.Root, "local-api.json")))!;
@@ -111,6 +113,15 @@ public sealed class LocalApi : IAsyncDisposable
                 ("allow_control", control),
                 ("allow_apps", apps));
         }
+        if (method == "unity_keys_status")
+        {
+            var reachable = await UnityKeys.PingAsync(ct);
+            return Wire.Object(
+                ("installed", UnityKeysBridge.IsUnityKeysInstalled()),
+                ("service_running", reachable),
+                ("bridge_running", UnityKeys.IsRunning),
+                ("status", UnityKeys.LastStatus));
+        }
         if (method == "devices")
         {
             return Wire.Object(("devices", new JsonArray(host.Devices().Select(d => (JsonNode)Wire.Object(
@@ -191,6 +202,7 @@ public sealed class LocalApi : IAsyncDisposable
                 return Wire.Object(("device", id), ("bluetooth_control", host.Store.BluetoothControlEnabled(id)));
             case "auth_enroll":
                 var enrolled = await Auth.EnrollAsync(id, ct);
+                _ = UnityKeys.SyncEnrolledDevicesAsync(CancellationToken.None);
                 return Wire.Object(("device_id", enrolled.DeviceId), ("credential_id", enrolled.CredentialId), ("enrolled_at", enrolled.EnrolledAtMs));
             case "auth_verify":
                 return await Auth.VerifyAsync(id, request.Str("reason", "Authenticate with Unity"), ct);
@@ -242,6 +254,7 @@ public sealed class LocalApi : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         life.Cancel();
+        await UnityKeys.DisposeAsync();
         Auth.Dispose();
         Task[] pendingTasks; lock (gate) pendingTasks = clients.ToArray();
         try { await Task.WhenAll(pendingTasks.Append(server ?? Task.CompletedTask)).WaitAsync(TimeSpan.FromSeconds(3)); } catch { }

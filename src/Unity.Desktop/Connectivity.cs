@@ -35,12 +35,12 @@ public sealed partial class MainWindow
         })));
         nativeButtons.Children.Add(Ui.Button("Restart Unity Bluetooth", () => _ = RunAsync(services.Bluetooth.RestartAsync)));
         Ui.AddRow(native, Ui.Row("Paired Bluetooth phone", "This native Windows connection can play phone media through the PC; it works independently of the Unity Android app.", nativePhones));
-        Ui.AddRow(native, nativeButtons);
-        labels["nativeBluetooth"] = Ui.Text(services.BluetoothAudio.Status, 12, dim: true); native.Children.Add(labels["nativeBluetooth"]);
+        Ui.AddRow(native, new Border { Child = nativeButtons, Padding = new(16, 12, 16, 12) });
+        labels["nativeBluetooth"] = Ui.Text(services.BluetoothAudio.Status, 12, dim: true); labels["nativeBluetooth"].Margin = new(16, 0, 16, 12); native.Children.Add(labels["nativeBluetooth"]);
         reconnectAudio = new ToggleSwitch { IsOn = services.BluetoothAudio.KeepConnected, OnContent = "", OffContent = "" };
         reconnectAudio.Toggled += (_, _) => { if (!refreshingConnectivity) services.BluetoothAudio.KeepConnected = reconnectAudio.IsOn; };
         Ui.AddRow(native, Ui.Row("Reconnect Bluetooth audio", "Connect the saved phone on Unity startup and retry when it returns. Disconnect audio turns this off.", reconnectAudio));
-        labels["unityLinks"] = Ui.Text("", 12, dim: true); native.Children.Add(labels["unityLinks"]);
+        labels["unityLinks"] = Ui.Text("", 12, dim: true); labels["unityLinks"].Margin = new(16, 0, 16, 12); native.Children.Add(labels["unityLinks"]);
         Ui.AddRow(native, Ui.Row("Cellular call audio", "This unpackaged build controls Android calls through Unity Phone. A Windows hands-free call microphone is not implemented; media audio does not carry cellular calls."));
         if (!demo) _ = RunAsync(FindPhones);
         hotspotTriggerPending = false; bluetoothTriggersPending.Clear();

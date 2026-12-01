@@ -9,7 +9,7 @@ public sealed partial class MainWindow
     private void BuildNotifications()
     {
         PageHeading("Notifications", "Respond to the notifications shared by your phone.");
-        page.Children.Add(ActionButton("Refresh", "notifications", "list")); livePanel = Ui.Stack(14); page.Children.Add(livePanel); RenderNotifications();
+        var refresh = ActionButton("Refresh", "notifications", "list"); refresh.HorizontalAlignment = HorizontalAlignment.Left; page.Children.Add(refresh); livePanel = Ui.Stack(14); page.Children.Add(livePanel); RenderNotifications();
     }
     private void RenderNotifications()
     {
